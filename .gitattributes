@@ -1,0 +1,2 @@
+# Keep Windows line endings, or cmd misreads it
+*.bat -text

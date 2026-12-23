@@ -1,0 +1,34 @@
+[project]
+name = "jarvis"
+version = "0.1.0"
+description = "A fast local voice assistant with Google Gemini as the brain"
+requires-python = "==3.12.*"
+dependencies = [
+    "google-genai>=3.12",
+    "keyring",
+    "pydantic",
+    "scipy",
+    "sounddevice",
+    "numpy",
+    "faster-whisper",
+    "onnxruntime-gpu[cuda,cudnn]==1.23.*",      # CUDA 12, the same version the speech recogniser uses
+    "soxr",
+    "PySide6-Essentials",
+    "huggingface-hub",
+    "kokoro-onnx",
+    "openwakeword==0.4.0",      # later versions leave out the models
+    "pycaw",
+    "pillow",
+    "psutil",
+]
+
+[tool.uv]
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+package = false
+# The CPU build of onnxruntime would overwrite the GPU one, and tflite is not used.
+override-dependencies = [
+    "onnxruntime ; sys_platform == 'never'",
+    "tflite-runtime ; sys_platform == 'never'",
+    "ai-edge-litert ; sys_platform == 'never'",
+]

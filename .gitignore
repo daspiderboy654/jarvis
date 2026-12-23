@@ -1,0 +1,10 @@
+.venv/
+.python/
+.uv-cache/
+models/
+__pycache__/
+*.log
+.env
+screenshots/
+ant_*/
+*.lnk
