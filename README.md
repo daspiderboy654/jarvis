@@ -81,3 +81,7 @@ With `%USERPROFILE%\.jarvis\venv\Scripts\python.exe`: `tests/test_parts.py` chec
 Speech recognition: [Whisper](https://github.com/openai/whisper) through [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Voice: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx). Wake word: [openWakeWord](https://github.com/dscripka/openWakeWord), whose ready-made models are for non-commercial use only. These are downloaded during setup and have their own licences.
 
 This is a fan project. It is not connected to Marvel, Disney or Google.
+
+## Licence
+
+The code in this repository is under the [MIT licence](LICENSE). The speech models and libraries it downloads keep their own licences.
