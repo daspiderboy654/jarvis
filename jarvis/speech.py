@@ -3,6 +3,7 @@ import glob
 import os
 import re
 import sys
+import threading
 
 import numpy as np
 import onnxruntime as ort
@@ -57,14 +58,16 @@ class Ears:
         extra = f" {', '.join(config.EXTRA_WORDS)}." if config.EXTRA_WORDS else ""
         self.hint = ("Hey Jarvis, open WhatsApp Web in Brave. Play a song on YouTube. "
                      f"Open Insta, Spotify, Discord, CapCut, Roblox Studio, Google Chrome.{extra}")
+        self.lock = threading.Lock()        # the phone link uses it too
         self.transcribe(np.zeros(16000, dtype=np.float32))      # warm up the GPU
 
     def transcribe(self, audio: np.ndarray) -> str:
         """audio: mono float32 at 16 kHz."""
-        segments, _ = self.model.transcribe(
-            audio, language=config.LANGUAGE, beam_size=5, temperature=0, initial_prompt=self.hint,
-            condition_on_previous_text=False, without_timestamps=True)
-        return " ".join(s.text.strip() for s in segments if s.avg_logprob > self._needed(s.text))
+        with self.lock:
+            segments, _ = self.model.transcribe(
+                audio, language=config.LANGUAGE, beam_size=5, temperature=0, initial_prompt=self.hint,
+                condition_on_previous_text=False, without_timestamps=True)
+            return " ".join(s.text.strip() for s in segments if s.avg_logprob > self._needed(s.text))
 
     def _needed(self, text: str) -> float:
         """How confident it must be. Given only noise, Whisper repeats its examples or says "thank you",
@@ -78,6 +81,7 @@ class Voice:
         from kokoro_onnx import Kokoro
         session = ort.InferenceSession(str(config.MODELS / "kokoro-v1.0.onnx"), providers=_providers())
         self.provider = session.get_providers()[0]
+        self.lock, self.ready = threading.Lock(), {}      # short things he says often, kept so they start at once
         self.kokoro = Kokoro.from_session(session, str(config.MODELS / "voices-v1.0.bin"))
         self.styles = {
             name: sum(self.kokoro.get_voice_style(v) * share for v, share in blend.items())
@@ -89,10 +93,16 @@ class Voice:
 
     def speak(self, text: str) -> np.ndarray:
         """Returns mono float32 at 24 kHz."""
+        if (self.name, text) in self.ready:
+            return self.ready[self.name, text]
         _, speed, effect = config.VOICES[self.name]
-        audio, _ = self.kokoro.create(text, voice=self.styles[self.name], speed=speed, lang="en-gb")
+        with self.lock:
+            audio, _ = self.kokoro.create(text, voice=self.styles[self.name], speed=speed, lang="en-gb")
         audio = audio.astype(np.float32)
-        return in_the_room(audio) if effect else audio
+        audio = in_the_room(audio) if effect else audio
+        if len(text) < 40 and len(self.ready) < 200:
+            self.ready[self.name, text] = audio
+        return audio
 
     def choose(self, name: str):
         self.name = name

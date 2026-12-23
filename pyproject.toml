@@ -1,7 +1,7 @@
 [project]
 name = "jarvis"
-version = "0.1.0"
-description = "A fast local voice assistant with Google Gemini as the brain"
+version = "2.0.0"
+description = "A fast local voice assistant that thinks with the AI model you choose"
 requires-python = "==3.12.*"
 dependencies = [
     "google-genai>=3.12",
@@ -11,6 +11,7 @@ dependencies = [
     "sounddevice",
     "numpy",
     "faster-whisper",
+    "av",
     "onnxruntime-gpu[cuda,cudnn]==1.23.*",      # CUDA 12, the same version the speech recogniser uses
     "soxr",
     "PySide6-Essentials",

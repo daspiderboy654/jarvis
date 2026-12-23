@@ -4,15 +4,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 requests = []       # every interaction body received
 
+def last_text(body): return body["contents"][-1]["parts"][0].get("text", "")
+
 def reply_for(body):
     """Returns (text, function call or None)."""
-    given = body["input"]
-    if isinstance(given, list):
-        failed = "FAILED" in json.dumps(given)
-        return ("I couldn't find that one, sir." if failed else "Your timer is running, sir."), None
-    text = given.split("</context>")[-1].lower()
+    last = body["contents"][-1]["parts"][0]
+    if "functionResponse" in last:
+        return ("I couldn't find that one, sir." if "FAILED" in json.dumps(last) else "Your timer is running, sir."), None
+    text = last["text"].split("</context>")[-1].lower()
     if "timer" in text:
-        return "", {"name": "set_timer", "arguments": {"seconds": 3, "label": "tea timer"}}
+        return "", {"name": "set_timer", "args": {"seconds": 3, "label": "tea timer"}}
     if "story" in text:
         return "Once upon a time there was a very patient butler. " * 12, None
     if "sluggish" in text:
@@ -28,38 +29,31 @@ class Handler(BaseHTTPRequestHandler):
         data = json.dumps(data).encode()
         self.send_response(code); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data))); self.end_headers(); self.wfile.write(data)
-    def do_GET(self): self.send_json(200, {"name": "models/gemini-helium", "displayName": "x"})
+    def do_GET(self): self.send_json(200, {"name": "models/gemini", "displayName": "x"})
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        body["model"] = self.path.split("/models/")[1].split(":")[0]
         requests.append(body)
-        if "busy" in str(body["input"]) and body["model"] == "gemini-3.5-flash-lite":
+        main, asked = body["model"] == "gemini-3.1-flash-lite", last_text(body)
+        if "busy" in asked and main:
             return self.send_json(429, {"error": {"code": 429, "message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED"}})
-        if "sluggish" in str(body["input"]) and body["model"] == "gemini-3.5-flash-lite":
+        if "sluggish" in asked and main:
             time.sleep(8)
-        if "stuck" in str(body["input"]):
+        if "stuck" in asked:
             time.sleep(30)
         text, call = reply_for(body)
         self.send_response(200); self.send_header("content-type", "text/event-stream")
         self.send_header("connection", "close"); self.end_headers(); self.close_connection = True
-        def ev(kind, **d):
-            self.wfile.write(f"event: {kind}\ndata: {json.dumps({**d, 'event_type': kind})}\n\n".encode()); self.wfile.flush()
-        me = {"id": f"v1_{len(requests)}", "object": "interaction", "model": body["model"]}
+        def send(part, **more):
+            data = {"candidates": [{"index": 0, "content": {"role": "model", "parts": [part]}, **more}]}
+            self.wfile.write(f"data: {json.dumps(data)}\r\n\r\n".encode()); self.wfile.flush()
         try:
             time.sleep(0.4)     # stands in for the real model's time to first word
-            ev("interaction.created", interaction={**me, "status": "in_progress"})
-            ev("step.start", index=0, step={"type": "thought"})
-            ev("step.delta", index=0, delta={"type": "thought_signature", "signature": "abcd"}); ev("step.stop", index=0)
-            if text:
-                ev("step.start", index=1, step={"type": "model_output"})
-                for w in text.split(" "):
-                    ev("step.delta", index=1, delta={"type": "text", "text": w + " "}); time.sleep(0.01)
-                ev("step.stop", index=1)
+            for w in text.split(" ") if text else []:
+                send({"text": w + " "}); time.sleep(0.01)
             if call:
-                ev("step.start", index=2, step={"type": "function_call", "id": "call_1", "name": call["name"], "arguments": {}})
-                ev("step.delta", index=2, delta={"type": "arguments_delta", "arguments": json.dumps(call["arguments"])})
-                ev("step.stop", index=2)
-            ev("interaction.completed", interaction={**me, "status": "requires_action" if call else "completed"})
-            self.wfile.write(b"event: done\ndata: [DONE]\n\n")
+                send({"functionCall": call, "thoughtSignature": "YWJjZA=="})
+            send({"text": ""}, finishReason="STOP")
         except OSError: pass
 
 def start():

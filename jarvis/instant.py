@@ -4,9 +4,11 @@ Anything not matched exactly here returns None and goes to Gemini.
 """
 import random
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
+from . import hub
 from .names import resolve
+from .planner import briefing, join
 from .web import SITES, browser_path
 
 ONES = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
@@ -54,6 +56,8 @@ class Instant:
         text = " ".join(text.split())
         while (shorter := POLITE.sub("", text).strip()) != text:
             text = shorter
+        if hub.planner and text in hub.planner.routines:
+            return None         # the user's own routines come before anything built in
         for pattern, handler in self.RULES:
             if (match := pattern.fullmatch(text)) and (reply := handler(self, *match.groups())):
                 return reply
@@ -93,9 +97,32 @@ class Instant:
         result = self.tools["close_app"].call({"name": re.sub(r"^(?:the |my )", "", name)})
         return None if result.startswith("FAILED") else _yes(f"Closing {name}")
 
+    def _switch(self, name: str | None, other: str | None):
+        name = re.sub(r"^(?:the |my )", "", name or other)
+        result = self.tools["switch_to_app"].call({"name": name})
+        return None if result.startswith("FAILED") else _yes(f"Switching to {name}")
+
     def _teach(self, keyword: str, opens: str):
         result = self.tools["add_keyword"].call({"keyword": keyword, "opens": opens})
         return None if result.startswith("FAILED") else f"Understood, sir. {keyword.capitalize()} it is."
+
+    # ---- the day ----
+    def _dashboard(self, action: str):
+        show = action not in ("close", "hide", "exit", "quit", "shut")
+        return self._do(random.choice(("At your service, sir.", "Command centre online, sir.")) if show else "Closing it, sir.",
+                        "command_centre", show=show)
+
+    def _add_item(self, item: str, name: str | None):
+        if " and " in item or item in ("this", "that", "it", "something"):
+            return None         # Gemini can tell "milk and eggs" from "mac and cheese"
+        name = (name or "to-do").strip().replace("to do", "to-do")
+        return self._do(f"{item.capitalize()} is on your {name} list, sir.", "add_to_list", items=item, name=name)
+
+    def _read_list(self, name: str):
+        result = self.tools["read_list"].call({"name": name})
+        if result.startswith("FAILED"):
+            return f"There's nothing on your {name} list, sir."
+        return f"You have {join(result.partition(': ')[2].rstrip('.').split('; '))}."
 
     # ---- sound ----
     def _volume_to(self, words: str):
@@ -144,7 +171,18 @@ class Instant:
         (r"lock (?:the |my )?(?:pc|computer|laptop|screen)", lambda self: self._do("Locked.", "lock_pc")),
         (r"(?:show|go to)(?: me)? (?:the |my )?desktop|minimi[sz]e everything", _shortcut("show_desktop", "There you are.")),
         (r"(?:when|if|whenever) i say (?:open )?(.+?) (?:you )?(?:should )?(?:open|launch|start)(?: up)? (?:the )?(.+)", _teach),
+        (r"(open|show|show me|bring up|pull up|launch|start|close|hide|exit|quit|shut) (?:up |down )?(?:the |my |your )?"
+         r"(?:command cent(?:re|er)|dash ?board|control (?:room|cent(?:re|er))|hud)", _dashboard),
+        (r"good morning|(?:give me )?(?:my |the |a )?(?:daily |morning )?briefing|brief me|what(?:'s| is| does) my day look(?:ing)? like",
+         lambda self: briefing()),
+        (r"what(?:'s| is| do i have) (?:on |in )?(?:my |the )?(?:calendar|schedule|agenda)(?: for)?(?: today)?|what(?:'s| is) on today|what do i have (?:on )?today",
+         lambda self: hub.planner.describe(datetime.now())),
+        (r"what(?:'s| is| do i have) (?:on |in )?(?:my |the )?(?:calendar|schedule|agenda)(?: for)? tomorrow|what do i have (?:on )?tomorrow",
+         lambda self: hub.planner.describe(datetime.now() + timedelta(days=1))),
+        (r"(?:add|put) (.+?) (?:to|on|onto) (?:my |the )?(to[ -]do |shopping |grocery )?list", _add_item),
+        (r"(?:what(?:'s| is) on|read(?: me| out)?) (?:my |the )?(to[ -]do|shopping|grocery) list", _read_list),
         (r"play (.+?) (?:on|in) youtube", lambda self, q: self._do(_yes(f"Playing {q}"), "play_on_youtube", query=q)),
         (r"(?:open|launch|start|load|bring up|pull up) (.+)", _open),
+        (r"(?:switch|swap|go back) to (.+)|bring (.+?) (?:to the front|forward|up)", _switch),
         (r"(?:close|quit|exit) (.+)", _close),
     ]]

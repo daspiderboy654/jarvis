@@ -6,30 +6,31 @@ import threading
 
 
 def connect(announce, ask_key, new_key=False):
-    """ask_key(message) gets a key from the user, or None if they give up."""
-    from . import key
-    from .brain import Brain, bad_key, offline
-    api_key, message = None if new_key else key.load(), key.HELP
-    asked = False
+    """ask_key(message) gets a key from the user, or None if they give up. In the window they can also pick another AI."""
+    from . import key, providers
+    from .brain import Brain, bad_key
+    service, model = providers.chosen()
+    api_key, message, asked = None if new_key else providers.saved_key(service), key.HELP, False
+    if service != providers.GEMINI:
+        message = f"Jarvis needs your {service} key. You can get one at {providers.PROVIDERS[service][1]}"
     while True:
         if not api_key:
             api_key, asked = ask_key(message), True
             if not api_key:
-                sys.exit("No Gemini key was entered.")
-        brain = Brain(announce, api_key)
+                sys.exit("No key was entered.")
+            service, model = providers.chosen()
+        brain = Brain(announce, api_key, service, model)
         try:
             brain.check()
         except Exception as e:
             if bad_key(e):
-                message = "Google didn't accept that key. A brand new key can take a minute to start working.\n" + key.HELP
+                message = f"{service} didn't accept that key. A brand new key can take a minute to start working.\n\n" + key.HELP
                 api_key = None
                 continue
-            if not offline(e):
-                raise
-            print("Can't reach Google right now. Jarvis can't answer until the internet is back.")
+            print(f"{providers.problem_in_words(service, e)} Jarvis can't answer until that is fixed.")
         else:
             if asked:
-                key.save(api_key)
+                providers.choose(service, model, api_key)
         return brain
 
 

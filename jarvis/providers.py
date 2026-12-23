@@ -1,0 +1,258 @@
+"""The AI services Jarvis can think with. Gemini has its own library; the others share the OpenAI chat format,
+so another service can be added with one more line in PROVIDERS."""
+import base64
+import http.client
+import json
+import re
+import urllib.error
+import urllib.request
+import uuid
+
+import keyring
+from google import genai
+from google.genai import types
+
+from . import config, startup
+
+GEMINI = "Google Gemini"
+# address, where to get a key ("" = runs on this PC and needs none), and a few words for the window
+PROVIDERS = {
+    GEMINI: ("", "https://aistudio.google.com/apikey", "Free tier. The recommended choice."),
+    "Groq": ("https://api.groq.com/openai/v1", "https://console.groq.com/keys", "Very fast, with a free tier. Its free limits can be too small for Jarvis's long instructions."),
+    "OpenRouter": ("https://openrouter.ai/api/v1", "https://openrouter.ai/settings/keys", "One key for hundreds of models, including Claude, GPT and Llama. Most cost money."),
+    "OpenAI": ("https://api.openai.com/v1", "https://platform.openai.com/api-keys", "GPT models. Costs money."),
+    "Ollama": ("http://localhost:11434/v1", "", "Free and private: runs on this PC. Install Ollama and download a model that supports tools first."),
+    "LM Studio": ("http://localhost:1234/v1", "", "Free and private: runs on this PC. Load a model and start its local server first."),
+}
+AUTOMATIC = "Automatic (fastest)"       # Gemini only: the list in config.py
+NOT_CHAT = re.compile(r"embed|whisper|tts|image|audio|realtime|moderation|transcri|sora|dall-e|live|robotics|guard|veo|imagen|omni|"
+                      r"computer-use|banana|deep-research|instruct$|davinci|babbage", re.I)
+
+
+class ProviderError(RuntimeError):
+    def __init__(self, code: int, text: str):
+        super().__init__(f"{code}: {text}")
+        self.code = code
+
+
+class ConnectFailed(ConnectionError):
+    pass
+
+
+# ---- what the user chose ----
+def chosen() -> tuple[str, str]:
+    """(service, model)"""
+    saved = startup.load("brain", {})
+    service = saved.get("service")
+    return (service, saved.get("model") or AUTOMATIC) if service in PROVIDERS else (GEMINI, AUTOMATIC)
+
+
+def choose(service: str, model: str, key: str | None):
+    if key and PROVIDERS[service][1]:
+        keyring.set_password("Jarvis", _key_name(service), key)
+    startup.save("brain", {"service": service, "model": model})
+
+
+def _key_name(service: str) -> str:
+    return "gemini-api-key" if service == GEMINI else f"{service.lower().replace(' ', '-')}-api-key"
+
+
+def saved_key(service: str) -> str | None:
+    if service == GEMINI:
+        from . import key
+        return key.load()
+    return keyring.get_password("Jarvis", _key_name(service)) if PROVIDERS[service][1] else "none"
+
+
+def connect(service: str, key: str):
+    return Gemini(key) if service == GEMINI else Compatible(service, key)
+
+
+class Gemini:
+    name, patience = GEMINI, config.GIVE_UP_AFTER
+
+    def __init__(self, key: str):
+        self.client = genai.Client(api_key=key, http_options={
+            "timeout": 60_000, "retry_options": {"attempts": 1}})      # the next model takes over instead, which is quicker
+        self.thinking: dict[str, str | None] = {}       # for models that don't allow the level asked for
+
+    def check(self):
+        """Proves the key works and opens the connection, without using up a request."""
+        self.client.models.get(model=config.GEMINI_MODELS[0])
+
+    def models(self) -> list[str]:
+        found = [m.name.removeprefix("models/") for m in self.client.models.list() if "generateContent" in (m.supported_actions or [])]
+        return [AUTOMATIC, *sorted((m for m in found if m.startswith(("gemini", "gemma")) and not NOT_CHAT.search(m)), reverse=True)]
+
+    def stream(self, model: str, system: str, conversation: list, tools: list[dict], thinking: str):
+        specs = [types.Tool(function_declarations=[types.FunctionDeclaration(
+            name=t["name"], description=t["description"], parameters_json_schema=t["parameters"]) for t in tools])] if tools else []
+        if tools and config.GOOGLE_SEARCH:
+            specs.append(types.Tool(google_search=types.GoogleSearch()))
+        levels = [self.thinking[model]] if model in self.thinking else list(dict.fromkeys((thinking, "low", None)))
+        for level in levels:
+            try:
+                for chunk in self.client.models.generate_content_stream(model=model, contents=conversation, config=types.GenerateContentConfig(
+                        system_instruction=system, tools=specs or None, max_output_tokens=8000,
+                        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                        thinking_config=types.ThinkingConfig(thinking_level=level) if level else None)):
+                    yield chunk
+                if level != thinking:
+                    self.thinking[model] = level
+                return
+            except genai.errors.ClientError as e:
+                if e.code != 400 or "thinking" not in str(e).lower() or level == levels[-1]:
+                    raise
+
+
+class Compatible:
+    """Any service that speaks the OpenAI chat format."""
+
+    def __init__(self, service: str, key: str):
+        self.name, self.key = service, key
+        self.address, self.key_page, _ = PROVIDERS[service]
+        self.patience = config.GIVE_UP_AFTER if self.key_page else 120      # loading a model on this PC takes a while
+
+    def _ask(self, path: str, body: dict | None = None):
+        request = urllib.request.Request(self.address + path, json.dumps(body).encode() if body else None,
+                                         {"Content-Type": "application/json", "User-Agent": "jarvis-voice-assistant"})
+        if self.key_page:
+            request.add_unredirected_header("Authorization", f"Bearer {self.key.strip()}")
+        try:
+            return urllib.request.urlopen(request, timeout=self.patience)
+        except urllib.error.HTTPError as e:
+            raise ProviderError(e.code, e.read(600).decode("utf-8", "replace")) from None
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise ConnectFailed(f"can't reach {self.name} ({type(e).__name__})") from None
+
+    def check(self):
+        self._ask("/key" if self.name == "OpenRouter" else "/models").close()       # OpenRouter's model list needs no key
+
+    def models(self) -> list[str]:
+        with self._ask("/models") as answer:
+            found = json.load(answer).get("data") or []
+        return sorted(m["id"] for m in found if not NOT_CHAT.search(m["id"]) and "tools" in m.get("supported_parameters", ["tools"]))
+
+    def stream(self, model: str, system: str, conversation: list, tools: list[dict], thinking: str):
+        body = {"model": model, "stream": True, "messages": to_messages(system, conversation)}
+        if tools:
+            body["tools"] = [{"type": "function", "function": {k: t[k] for k in ("name", "description", "parameters")}} for t in tools]
+        calls, finished, hidden = {}, False, HideThoughts()
+        with self._ask("/chat/completions", body) as answer:
+            try:
+                for line in answer:
+                    if not line.startswith(b"data:") or (data := line[5:].strip()) == b"[DONE]":
+                        continue
+                    event = json.loads(data)
+                    if event.get("error"):
+                        problem = event["error"]
+                        code = problem.get("code") if isinstance(problem, dict) else None
+                        raise ProviderError(code if isinstance(code, int) else 500, str(problem)[:600])
+                    for choice in (event.get("choices") or [])[:1]:
+                        delta = choice.get("delta") or {}
+                        if text := hidden(delta.get("content") or ""):
+                            yield _chunk(types.Part(text=text))
+                        for call in delta.get("tool_calls") or []:
+                            so_far = calls.setdefault(call.get("index", len(calls)), {"id": "", "name": "", "arguments": ""})
+                            so_far["id"] = call.get("id") or so_far["id"]
+                            so_far["name"] += (call.get("function") or {}).get("name") or ""
+                            so_far["arguments"] += (call.get("function") or {}).get("arguments") or ""
+                        finished = finished or bool(choice.get("finish_reason"))
+            except (OSError, ValueError, http.client.HTTPException) as e:
+                raise ConnectFailed(f"{self.name}'s answer was cut short ({type(e).__name__})") from None
+        if not finished:
+            return
+        parts = [types.Part(function_call=types.FunctionCall(id=c["id"] or uuid.uuid4().hex[:12], name=c["name"], args=_arguments(c["arguments"])))
+                 for c in calls.values()]
+        yield _chunk(*parts, end=True)
+
+
+def _arguments(text: str) -> dict:
+    try:
+        found = json.loads(text or "{}")
+        return found if isinstance(found, dict) else {"unreadable": text}
+    except ValueError:
+        return {"unreadable": text}     # the tool turns this down, and the model gets to try again
+
+
+def _chunk(*parts, end=False):
+    """The same shape as Gemini's answers, so brain.py needn't care who is talking."""
+    return types.GenerateContentResponse(candidates=[types.Candidate(
+        content=types.Content(role="model", parts=list(parts)), finish_reason="STOP" if end else None)])
+
+
+class HideThoughts:
+    """Some models on this PC think out loud between <think> and </think> before they answer."""
+
+    def __init__(self):
+        self.held, self.state = "", "start"
+
+    def __call__(self, text: str) -> str:
+        if self.state == "answer":
+            return text
+        self.held += text
+        if self.state == "start":
+            begun = self.held.lstrip()
+            if len(begun) < 7 and "<think>".startswith(begun):
+                return ""       # can't tell yet
+            if not begun.startswith("<think>"):
+                self.state = "answer"
+                return self.held
+            self.state = "thinking"
+        _, done, rest = self.held.partition("</think>")
+        if done:
+            self.state = "answer"
+        return rest.lstrip()
+
+
+def to_messages(system: str, conversation: list) -> list[dict]:
+    messages = [{"role": "system", "content": system}]
+    for content in conversation:
+        words, pictures, calls = "", [], []
+        for part in content.parts:
+            if part.text and not part.thought:
+                words += part.text
+            elif part.inline_data:
+                data = base64.b64encode(part.inline_data.data).decode()
+                pictures.append({"type": "image_url", "image_url": {"url": f"data:{part.inline_data.mime_type};base64,{data}"}})
+            elif part.function_call:
+                call = part.function_call
+                calls.append({"id": call.id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.args or {})}})
+            elif part.function_response:
+                result = part.function_response
+                messages.append({"role": "tool", "tool_call_id": result.id, "content": str(result.response["result"])})
+        if words or pictures or calls:
+            message = {"role": "assistant" if content.role == "model" else "user",
+                       "content": [{"type": "text", "text": words}, *pictures] if pictures else words}
+            messages.append({**message, "tool_calls": calls} if calls else message)
+    return messages
+
+
+def try_out(service: str, model: str, key: str):
+    """One tiny real request, with a tool attached, so a model that can't be used is refused before it is saved."""
+    model = config.GEMINI_MODELS[0] if model == AUTOMATIC else model
+    tool = {"name": "get_time", "description": "The time now.", "parameters": {"type": "object", "properties": {}, "required": []}}
+    hello = [types.Content(role="user", parts=[types.Part(text="Reply with just the word ready.")])]
+    for chunk in connect(service, key).stream(model, "You are Jarvis.", hello, [tool], config.THINKING):
+        if any(p.text or p.function_call for c in chunk.candidates or [] if c.content for p in c.content.parts or []):
+            return
+    raise ProviderError(500, "the model gave no answer")
+
+
+def problem_in_words(service: str, error: Exception) -> str:
+    code, local = getattr(error, "code", None), not PROVIDERS[service][1]
+    if code in (401, 403) or "API key" in str(error) or "API_KEY" in str(error):
+        return f"{service} didn't accept that key."
+    if code == 402:
+        return f"Your {service} account is out of credit."
+    if code == 413:
+        return f"Jarvis's instructions are too long for this model's limit on {service}. Pick another."
+    if code == 429:
+        return f"{service} says you've used up your requests for that model. Wait, or pick another."
+    if code == 404:
+        return "That model isn't available to you. Pick another."
+    if "tool" in str(error).lower() and code == 400:
+        return "That model can't use tools, which Jarvis needs. Pick another."
+    if isinstance(error, OSError) or code is None:
+        return f"I can't reach {service}." + (" Is it running?" if local else " Check the internet.")
+    return f"{service} had a problem: {str(error)[:200]}"

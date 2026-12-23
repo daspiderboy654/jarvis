@@ -4,14 +4,18 @@ from pathlib import Path
 HOME = Path.home() / ".jarvis"
 MODELS = HOME / "models"
 
-# Brain. These Gemini models have a free tier, each with its own request limit. When measured, Flash-Lite answered in
-# about 2 seconds; Helium took 2 to 7 and allows only 5 free requests a minute, so it is kept for backup and hard questions.
-FAST_MODEL = "gemini-3.5-flash-lite"
-FAST_THINKING = "minimal"          # minimal is quickest; low, medium and high are smarter but slower
-BACKUP_MODEL = "gemini-helium"     # takes over when the first is slow or out of requests
-DEEP_MODEL = "gemini-helium"
+# Brain. Each Gemini model has its own free limit. The first is asked first; if it is slow, fails or has run out, the next
+# is asked too and the quickest answer wins. When measured, 3.1 Flash-Lite started answering in about 1 second,
+# 3.5 Flash-Lite in 2 and 3.5 Flash in 8.
+GEMINI_MODELS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
+THINKING = "minimal"               # minimal is quickest; low, medium and high are smarter but slower
+ASK_BACKUP_AFTER = 1.5             # seconds without an answer before the next model is asked as well
+CHOSEN_MODEL_GETS = 10             # the same, when the user picked a certain Gemini model
+DEEP_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]     # for "think hard", about 3 to 7 seconds
 DEEP_THINKING = "high"
-ASK_BACKUP_AFTER = 4.0             # seconds without an answer before the backup model is asked as well
+ALERTS = True                      # speak up about a low battery, a full disk or an overheating graphics card
+PHONE_REMINDERS_IN_HIS_VOICE = True     # False sends reminders to your phone as plain text
+REMEMBER_TURNS = 12                # how much of the conversation he keeps in mind
 GIVE_UP_AFTER = 20.0               # seconds of silence from Gemini before he says it is too slow
 GOOGLE_SEARCH = False              # True adds full web search, but only works on Google's paid tier
 NEW_CONVERSATION_AFTER = 15 * 60   # seconds of silence before the conversation starts afresh

@@ -1,5 +1,4 @@
 """Typing, shortcuts, files, screen, notes and memory."""
-import base64
 import ctypes
 import io
 import json
@@ -188,14 +187,23 @@ def set_brightness(percent: int) -> str:
     return "FAILED: this screen's brightness can't be changed." if done.returncode else f"Brightness is {percent} percent."
 
 
-def screen_jpeg() -> str:
-    """The main screen as base64, shrunk to keep it quick."""
+@tool
+def read_clipboard() -> str:
+    """Read the text the user last copied. Only when they ask about it, e.g. "summarise what I copied"."""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                          "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"],
+                         capture_output=True, encoding="utf-8", errors="replace", timeout=15, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+    return out.strip()[:12000] or "FAILED: no text has been copied."
+
+
+def screen_jpeg() -> bytes:
+    """The main screen, shrunk to keep it quick."""
     from PIL import ImageGrab
     picture = ImageGrab.grab().convert("RGB")
     picture.thumbnail((1600, 1600))
     data = io.BytesIO()
     picture.save(data, "JPEG", quality=80)
-    return base64.b64encode(data.getvalue()).decode()
+    return data.getvalue()
 
 
-DESKTOP_TOOLS = [press_shortcut, type_text, open_file, take_note, remember, forget, set_brightness]
+DESKTOP_TOOLS = [press_shortcut, type_text, open_file, take_note, remember, forget, set_brightness, read_clipboard]

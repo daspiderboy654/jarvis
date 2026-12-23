@@ -11,9 +11,9 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from openwakeword.vad import VAD
 
-from . import config
+from . import config, hub
 from .audio import FRAME_SECONDS, DeviceLost, chime, current_devices, level, open_devices
-from .brain import explain
+from .brain import FILLERS, explain
 from .instant import Instant
 from .speech import TTS_RATE, clean_for_speech, split_sentences
 from .wake import WakeWord
@@ -61,10 +61,11 @@ class Jarvis:
         self.mic, self.speaker, self.ears, self.voice = mic, speaker, ears, voice
         self.speech_queue: queue.Queue = queue.Queue()
         self.announcements: queue.Queue = queue.Queue()
-        self.brain = brain_factory(self.announcements.put)
+        self.brain = brain_factory(self.remind)
         self.wake = WakeWord()
         self.vad = VAD()
         self.pool = ThreadPoolExecutor(2)
+        self.pool.submit(lambda: [voice.speak(text) for text in FILLERS])
         self.recent = deque(maxlen=round(1.5 / FRAME_SECONDS))      # audio just before now
         self.last_delay = None
         self.instant = Instant(self.brain.tools, self.brain.apps)
@@ -79,6 +80,12 @@ class Jarvis:
         self.captions: list[tuple[float, str]] = []     # (when it is spoken, sentence)
         self.talking_until = 0.0
         threading.Thread(target=self._speech_worker, daemon=True).start()
+
+    def remind(self, text: str):
+        """A timer or reminder is due: say it here, and send it to the phone if one is connected."""
+        self.announcements.put(text)
+        if hub.phone:
+            hub.phone.remind(text, config.PHONE_REMINDERS_IN_HIS_VOICE)
 
     # ---- speaking ----
     def _speech_worker(self):
@@ -231,6 +238,7 @@ class Jarvis:
             text, stopped = heard
             print(f"\nYou: {text}", flush=True)
             self.state, self.heard = "thinking", text
+            hub.asked += 1
             if re.sub(r"[^\w' ]", "", text).strip().lower() in STOP_WORDS:
                 break
             turn = self.start_turn(text, stopped)

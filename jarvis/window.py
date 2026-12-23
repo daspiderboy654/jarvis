@@ -7,12 +7,17 @@ import threading
 import time
 import traceback
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QActionGroup, QBrush, QColor, QFont, QFontMetricsF, QIcon, QPainter, QPainterPath, QPen, QPixmap,
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QActionGroup, QBrush, QColor, QDesktopServices, QFont, QFontMetricsF, QIcon, QPainter, QPainterPath, QPen, QPixmap,
                            QRadialGradient)
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
-from . import config, names, startup
+from . import config, hub, names, phone, startup
+from . import __version__, providers, update
+from .dashboard import Dashboard
+from .guard import Guard
+from .model_window import ModelWindow
+from .planner import greeting
 
 LOG = config.HOME / "jarvis.log"
 BLUE, AMBER, RED = (64, 196, 255), (255, 176, 64), (255, 84, 84)
@@ -94,6 +99,7 @@ class Orb(QWidget):
         self.colour, self.level, self.turn, self.shown = [float(c) for c in BLUE], 0.0, 0.0, 0.0
         self.last_tick, self.last_active = time.perf_counter(), time.perf_counter()
         self.said, self.caption = "", "Waking up..."
+        self.dashboard = None
         self.timer = QTimer(self, timeout=self.tick, interval=16)
         self.timer.start()
 
@@ -113,12 +119,16 @@ class Orb(QWidget):
                 self.caption = spoken[-1] if spoken else {"listening": "Listening...", "no_mic": "I can't find a microphone"}.get(self.state, "")
         if self.state != "idle":
             self.last_active = now
-        visible = self.always or now - self.last_active < 1.2
+        self.level += (loud - self.level) * min(1, step * (22 if loud > self.level else 8))
+        self.turn += step * SPEED[self.state]
+        self.colour = [c + (want - c) * min(1, step * 6) for c, want in zip(self.colour, COLOURS[self.state])]
+        big = self.dashboard and self.dashboard.isVisible()
+        visible = (self.always or now - self.last_active < 1.2) and not (big and self.dashboard.covers_orb())
         self.shown = max(0.0, min(1.0, self.shown + (step * 5 if visible else -step * 2.5)))
         if self.shown == 0:
             if self.isVisible():
                 self.hide()
-            self.timer.setInterval(80)      # barely uses the processor while hidden
+            self.timer.setInterval(33 if big else 80)      # barely uses the processor while hidden
             return
         if not self.isVisible():
             self.timer.setInterval(16)
@@ -126,10 +136,6 @@ class Orb(QWidget):
             self.move(area.right() - self.WIDTH - 4, area.bottom() - self.HEIGHT - 4)
             self.show()
         self.timer.setInterval(33 if self.state == "idle" else 16)
-        self.level += (loud - self.level) * min(1, step * (22 if loud > self.level else 8))
-        self.turn += step * SPEED[self.state]
-        target = COLOURS[self.state]
-        self.colour = [c + (want - c) * min(1, step * 6) for c, want in zip(self.colour, target)]
         self.update()
 
     def paintEvent(self, event):
@@ -169,19 +175,29 @@ class App(QObject):
     key_wanted = Signal(str)
     ready = Signal()
     broken = Signal(str)
+    dashboard_wanted = Signal(bool)
+    phone_code = Signal(str, str)
+    phone_problem = Signal(str)
+    phone_paired = Signal()
+    update_found = Signal(str)
 
     def __init__(self, qt: QApplication):
         super().__init__()
         self.qt, self.jarvis, self.orb = qt, None, Orb()
+        self.dashboard = self.orb.dashboard = Dashboard(self.orb)
+        self.dashboard_wanted.connect(self.dashboard.open)
+        hub.show_dashboard = self.dashboard_wanted.emit
         self.icon, self.icon_paused = make_icon(), make_icon((130, 140, 150))
         qt.setWindowIcon(self.icon)
         self.tray = QSystemTrayIcon(self.icon, toolTip="Jarvis is waking up")
         self.menu = QMenu()
         self.talk = self.menu.addAction("Talk now", self.poke)
+        self.menu.addAction("Command centre", lambda: self.dashboard.open())
         self.pause = self.menu.addAction("Pause listening", self.set_paused)
         self.pause.setCheckable(True)
         self.menu.addSeparator()
         self.voices = self.menu.addMenu("Voice")
+        self.model_item = self.menu.addAction("AI model", self.choose_model)
         always = self.menu.addAction("Always show the orb", lambda: self.show_always(always.isChecked()))
         always.setCheckable(True)
         always.setChecked(startup.load("always_show", False))
@@ -190,10 +206,11 @@ class App(QObject):
         login.setCheckable(True)
         login.setChecked(startup.load("start_with_windows", True))
         self.menu.addAction("My keywords", self.edit_keywords)
+        self.phone_item = self.menu.addAction("Connect my phone", self.connect_phone)
         self.menu.addAction("What he heard and did", lambda: subprocess.Popen(["notepad.exe", str(LOG)]))
         self.menu.addSeparator()
         self.menu.addAction("Quit Jarvis", self.quit)
-        for item in (self.talk, self.pause, self.voices.menuAction()):
+        for item in (self.talk, self.pause, self.voices.menuAction(), self.phone_item, self.model_item):
             item.setEnabled(False)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(lambda why: why == QSystemTrayIcon.ActivationReason.Trigger and self.poke())
@@ -203,6 +220,11 @@ class App(QObject):
         self.key_wanted.connect(self.ask_for_key)
         self.ready.connect(self.on_ready)
         self.broken.connect(self.on_broken)
+        self.phone_code.connect(self.show_phone_code)
+        self.phone_problem.connect(lambda text: QMessageBox.warning(None, "Jarvis", text))
+        self.phone_paired.connect(self.on_phone_paired)
+        self.phone_box = None
+        self.update_found.connect(self.on_update)
         self.start_with_windows(login.isChecked())
         threading.Thread(target=self.work, daemon=True).start()
 
@@ -228,9 +250,11 @@ class App(QObject):
             jarvis = Jarvis(mic, speaker, ears, voice, lambda announce: connect(announce, self.wait_for_key))
             jarvis.devices = current_devices() if not (config.MIC or config.SPEAKER) else None
             print(f"Ready in {time.perf_counter() - started:.0f}s. Microphone: {mic.name}. Speaker: {speaker.name}.", flush=True)
+            hub.phone = phone.Phone(jarvis)
+            hub.phone.on_paired = self.phone_paired.emit
             self.jarvis = jarvis
             self.ready.emit()
-            jarvis.announcements.put("Good day, sir. All systems are online.")
+            jarvis.announcements.put(f"{greeting()} All systems are online.")
             jarvis.run()
         except BaseException as e:
             traceback.print_exc()
@@ -244,12 +268,8 @@ class App(QObject):
 
     # ---- the window thread ----
     def ask_for_key(self, message: str):
-        dialog = QInputDialog()
-        dialog.setWindowTitle("Jarvis")
-        dialog.setLabelText(message)
-        dialog.setTextEchoMode(QLineEdit.EchoMode.Password)
-        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
-        self.answer = dialog.textValue().strip() if dialog.exec() else None
+        dialog = ModelWindow(message)
+        self.answer = dialog.key if dialog.exec() else None
         self.answered.set()
 
     def on_ready(self):
@@ -261,8 +281,80 @@ class App(QObject):
             action.setCheckable(True)
             action.setChecked(name == self.jarvis.voice.name)
             group.addAction(action)
-        for item in (self.talk, self.pause, self.voices.menuAction()):
+        for item in (self.talk, self.pause, self.voices.menuAction(), self.phone_item, self.model_item):
             item.setEnabled(True)
+        self.show_phone_state()
+        self.show_model()
+        if config.ALERTS:
+            Guard(self.jarvis.remind).start()
+        update.watch(self.update_found.emit)
+
+    # ---- the AI ----
+    def show_model(self):
+        service, model = providers.chosen()
+        self.model_item.setText(f"AI model: {'Gemini, ' if model == providers.AUTOMATIC else ''}{model.rpartition('/')[2].lower()}")
+
+    def choose_model(self):
+        dialog = ModelWindow()
+        if not dialog.exec():
+            return
+        self.show_model()
+
+        def switch():       # waits for any answer he is in the middle of
+            self.jarvis.brain.use(dialog.service, dialog.model, dialog.key)
+            self.jarvis.announcements.put("My new mind is in place, sir.")
+        threading.Thread(target=switch, daemon=True).start()
+
+    def on_update(self, version: str):
+        self.menu.insertAction(self.menu.actions()[0], self.menu.addAction(
+            f"Get version {version}", lambda: QDesktopServices.openUrl(QUrl(update.PAGE))))
+        self.tray.showMessage("Jarvis", f"Version {version} is out. You have {__version__}. Right-click my icon to get it.", self.icon)
+
+    # ---- the phone ----
+    def show_phone_state(self):
+        self.phone_item.setText("Disconnect my phone" if hub.phone.linked else "Connect my phone")
+
+    def connect_phone(self):
+        if hub.phone.linked:
+            sure = QMessageBox.question(None, "Jarvis", "Disconnect your phone? You can connect it again at any time.")
+            if sure == QMessageBox.StandardButton.Yes:
+                hub.phone.disconnect()
+                self.show_phone_state()
+            return
+        dialog = QInputDialog()
+        dialog.setWindowTitle("Connect my phone")
+        dialog.setLabelText(phone.HELP)
+        dialog.setTextEchoMode(QLineEdit.EchoMode.Password)
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        if not dialog.exec() or not (token := dialog.textValue().strip()):
+            return
+
+        def check():
+            try:
+                self.phone_code.emit(*hub.phone.begin(token))
+            except phone.TelegramError as e:
+                self.phone_problem.emit("Telegram didn't accept that token. Copy the whole line BotFather gave you, and try again."
+                                        if e.status in (401, 404) else str(e))
+            except OSError:
+                self.phone_problem.emit("I can't reach Telegram. Check the internet and try again.")
+        threading.Thread(target=check, daemon=True).start()
+
+    def show_phone_code(self, bot: str, code: str):
+        box = self.phone_box = QMessageBox(QMessageBox.Icon.Information, "Connect my phone",
+                                           f"Nearly there. On your phone, open Telegram, search for @{bot}, press Start and send it this code:\n\n"
+                                           f"{code}\n\nThe code works for 10 minutes. This box closes by itself once it arrives.")
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        here = box.addButton("Telegram is on this PC", QMessageBox.ButtonRole.ActionRole)
+        here.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(f"https://t.me/{bot}?start={code}")))
+        box.addButton("Close", QMessageBox.ButtonRole.RejectRole)
+        box.show()
+
+    def on_phone_paired(self):
+        if self.phone_box:
+            self.phone_box.close()
+        self.show_phone_state()
+        self.jarvis.announcements.put("Your phone is connected, sir.")
 
     def on_broken(self, problem: str):
         QMessageBox.critical(None, "Jarvis", f"Jarvis had to stop.\n\n{problem}\n\nDetails are in {LOG}")
@@ -299,6 +391,7 @@ class App(QObject):
     def quit(self):
         self.tray.hide()
         self.orb.hide()
+        self.dashboard.hide()
         sys.stdout.flush()
         os._exit(0)     # the listening thread is blocked on the microphone
 

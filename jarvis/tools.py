@@ -12,9 +12,12 @@ from pathlib import Path
 
 import psutil
 
+from . import hub
 from .desktop import DESKTOP_TOOLS
 from .lookup import LOOKUP_TOOLS
 from .names import build_keyword_tools, resolve
+from .phone import PHONE_TOOLS
+from .planner import build_planner_tools
 from .toolkit import tool
 from .web import open_url, youtube_url
 
@@ -156,7 +159,7 @@ def _windows_of(name: str) -> dict[int, str]:
 def build_tools(apps, announce, ask_deep, ask_about_screen):
     """announce(text) speaks out of turn; ask_deep(question) thinks for longer;
     ask_about_screen(question) sends Gemini a picture of the screen."""
-    timers = Timers(announce)
+    timers = hub.timers = Timers(announce)
 
     @tool
     def open_app(name: str) -> str:
@@ -192,6 +195,28 @@ def build_tools(apps, announce, ask_deep, ask_about_screen):
         for hwnd in windows:
             ctypes.windll.user32.PostMessageW(ctypes.c_void_p(hwnd), 0x0010, 0, 0)   # WM_CLOSE
         return f"Asked {len(windows)} window(s) to close: {', '.join(windows.values())}"
+
+    @tool
+    def switch_to_app(name: str) -> str:
+        """Bring a program that is already open to the front.
+
+        Args:
+            name: The program's name, e.g. "Discord".
+        """
+        user32 = ctypes.windll.user32
+        windows = _windows_of(name)
+        if not windows and (found := resolve(name, apps)) and found[1] == "app":
+            windows = _windows_of(found[2])
+        if not windows:
+            return f"FAILED: no open window belongs to {name!r}. Use open_app to start it."
+        window = ctypes.c_void_p(next(iter(windows)))
+        if user32.IsIconic(window):
+            user32.ShowWindow(window, 9)        # restore
+        _press(0x12)        # Windows only lets a program change the front window just after a key press
+        user32.SetForegroundWindow(window)
+        time.sleep(0.15)
+        front = user32.GetForegroundWindow()
+        return f"{windows[window.value]} is in front." if front == window.value else "FAILED: Windows wouldn't bring it to the front."
 
     @tool
     def open_website(url: str, browser: str | None = None) -> str:
@@ -245,7 +270,8 @@ def build_tools(apps, announce, ask_deep, ask_about_screen):
 
     @tool
     def set_timer(seconds: int, label: str) -> str:
-        """Start a countdown or reminder that is spoken aloud. It is lost if Jarvis is closed.
+        """Start a countdown or short reminder that is spoken aloud. It is lost if Jarvis is closed, so use
+        add_to_calendar for anything with a clock time or more than an hour away.
 
         Args:
             seconds: How long from now, in seconds.
@@ -310,6 +336,7 @@ def build_tools(apps, announce, ask_deep, ask_about_screen):
         """
         return ask_about_screen(question)
 
-    return [open_app, close_app, open_website, play_on_youtube, control_media, set_volume, set_timer, check_timers,
+    return [open_app, close_app, switch_to_app, open_website, play_on_youtube, control_media, set_volume, set_timer, check_timers,
             take_screenshot, pc_status, lock_pc, think_hard,
-            look_at_screen, *LOOKUP_TOOLS, *DESKTOP_TOOLS, *build_keyword_tools(apps)]
+            look_at_screen, *LOOKUP_TOOLS, *DESKTOP_TOOLS, *PHONE_TOOLS, *build_keyword_tools(apps),
+            *build_planner_tools(announce)]
