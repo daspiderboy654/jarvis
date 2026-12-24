@@ -91,7 +91,7 @@ print("PASS phrases are recognised, and talk about them isn't")
 # The time of day
 at = lambda hour, minute=0, day=23: datetime(2026, 12, day, hour, minute)           # the 23rd is a Wednesday
 assert [phrases.period(at(h)) for h in (0, 3, 4, 11, 12, 17, 18, 22, 23)] == ["night"] * 2 + ["morning"] * 2 + ["afternoon"] * 2 + ["evening"] * 2 + ["night"]
-assert "orning" in phrases.hello(at(8)) + "" or "Rise" in phrases.hello(at(8)); assert "evening" in phrases.hello(at(20)).lower()
+assert all(phrases.hello(at(hour)) in phrases.HELLOS[period] for hour, period in ((8, "morning"), (14, "afternoon"), (20, "evening"), (2, "night")) for _ in range(20))
 assert "Saved" in t["save_phrase"].call({"phrase": "wakey wakey", "open": "Steam", "when": "evening"})
 assert phrases.pick("wakey wakey", at(20))["open"] == ["Steam"] and phrases.pick("wakey wakey", at(9))["open"] == ["Claude", "Brave"]
 print(t["save_phrase"].call({"phrase": "wakey wakey", "at": "08:00", "days": "weekdays"})); assert saved("wakey wakey")["open"] == ["Claude", "Brave"]

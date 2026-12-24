@@ -1,0 +1,26 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Discord | Friends</title>
+<!-- A stand-in with the same names, roles and keys as the real thing. Nothing typed here goes anywhere but to the test. -->
+<style>body{margin:0;font:15px sans-serif;display:flex;height:100vh;background:#313338;color:#ddd}nav{width:240px;background:#2b2d31;padding:8px}nav a{display:block;color:#ddd;padding:8px}
+main{flex:1;display:flex;flex-direction:column}#log{flex:1;padding:16px}[role=textbox]{background:#383a40;margin:16px;padding:12px;min-height:20px}#jump{position:fixed;top:80px;left:30%;width:420px;background:#111;padding:12px}</style>
+<nav aria-label="Private channels"><button id="find">Find or start a conversation</button><div id="list"></div></nav>
+<main><header style="padding:12px"><h1 id="head" style="font-size:16px;margin:0">Friends</h1></header><div id="log" role="log"></div><div id="bottom"></div></main>
+<div id="jump" role="dialog" aria-label="Quick switcher" hidden><input aria-label="Quick switcher" placeholder="Where would you like to go?" role="combobox" style="width:95%"><div role="listbox" id="found"></div></div>
+<script>
+const people = [["Faaiz", "faaiz_09"], ["Fiosa", "fiosa.k"], ["Sam Carter", "samc"], ["Sam Jones", "sjones"], ["Zed", "zed"], ["Priya", "priya.p"]];
+const shown = ["Zed", "Priya"], $ = id => document.getElementById(id), tell = what => fetch("/did", {method: "POST", body: JSON.stringify(what)});
+const jump = $("jump"), input = jump.querySelector("input"); let open = null; const drafts = {};
+function list() { $("list").innerHTML = ""; for (const n of shown) { const a = document.createElement("a"); a.href = "#"; a.setAttribute("aria-label", n + " (direct message)"); a.textContent = n; a.onclick = e => { e.preventDefault(); go(n); }; $("list").append(a); } }
+function go(name) {
+  if (open && document.querySelector("[role=textbox]")) drafts[open] = document.querySelector("[role=textbox]").textContent;
+  open = name; jump.hidden = true; if (!shown.includes(name)) shown.unshift(name); list(); $("head").textContent = name; document.title = "Discord | @" + name;
+  $("log").innerHTML = "<p>Fiosa: tell Faaiz I said hi</p><button>Call Faaiz</button><button>Block Fiosa</button>";
+  for (const b of $("log").querySelectorAll("button")) b.onclick = () => tell({pressed: b.textContent});
+  $("bottom").innerHTML = ""; const box = document.createElement("div"); box.setAttribute("role", "textbox"); box.setAttribute("aria-label", "Message @" + name); box.contentEditable = "true"; box.textContent = drafts[name] || "";
+  box.onkeydown = e => { if (e.key == "Enter" && !e.shiftKey) { e.preventDefault(); tell({to: name, text: box.innerText}); const p = document.createElement("p"); p.textContent = "You: " + box.innerText; $("log").append(p); box.textContent = ""; } };
+  $("bottom").append(box); box.focus();
+}
+function switcher() { jump.hidden = false; input.value = ""; $("found").innerHTML = ""; input.focus(); }
+input.oninput = () => { const q = input.value.replace(/^@/, "").toLowerCase(); $("found").innerHTML = ""; setTimeout(() => { $("found").innerHTML = ""; for (const [n, u] of people) if (q && (n + u).toLowerCase().includes(q)) { const o = document.createElement("div"); o.setAttribute("role", "option"); o.setAttribute("aria-label", n + " " + u); o.textContent = n + " " + u; o.style.padding = "8px"; o.onclick = () => go(n); $("found").append(o); } }, 250); };
+$("find").onclick = switcher; addEventListener("keydown", e => { if (e.ctrlKey && e.key.toLowerCase() == "k") { e.preventDefault(); switcher(); } if (e.key == "Escape") jump.hidden = true; });
+drafts["Priya"] = "half a thought"; list();
+</script>

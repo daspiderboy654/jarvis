@@ -1,0 +1,13 @@
+<!DOCTYPE html><meta charset="utf-8"><title>WhatsApp</title>
+<style>body{margin:0;font:15px sans-serif;display:flex;height:100vh}aside{width:320px;border-right:1px solid #ccc}[role=textbox]{border:1px solid #999;margin:8px;padding:8px;min-height:20px}[role=row]{padding:12px;border-bottom:1px solid #eee;cursor:pointer}main{flex:1;display:flex;flex-direction:column}#log{flex:1;padding:12px}</style>
+<aside><div role="textbox" contenteditable="true" id="search" aria-label="Search or start a new chat"></div><div role="grid" aria-label="Chat list" id="list"></div></aside>
+<main id="chat"><p style="margin:auto">Send and receive messages on your computer</p></main>
+<script>
+const people = ["Mum", "Faaiz Khan", "Fiosa", "Football Group", "Tom"], tell = what => fetch("/did", {method: "POST", body: JSON.stringify(what)});
+function list(q = "") { const l = document.getElementById("list"); l.innerHTML = ""; for (const n of people) if (n.toLowerCase().includes(q)) { const r = document.createElement("div"); r.setAttribute("role", "row"); r.innerHTML = `<div role="gridcell"><span title="${n}">${n}</span> <span>Yesterday</span><div>see you there</div></div>`; r.onclick = () => go(n); l.append(r); } }
+function go(name) {
+  document.getElementById("chat").innerHTML = `<header style="padding:12px"><button aria-label="Profile details">i</button> <span title="${name}">${name}</span> <button aria-label="Video call">v</button></header><div id="log"></div><footer><div role="textbox" contenteditable="true" aria-label="Type a message"></div></footer>`;
+  const box = document.querySelector("footer [role=textbox]"); box.onkeydown = e => { if (e.key == "Enter" && !e.shiftKey) { e.preventDefault(); tell({to: name, text: box.innerText}); box.textContent = ""; } }; box.focus();
+}
+document.getElementById("search").oninput = e => setTimeout(() => list(e.target.textContent.trim().toLowerCase()), 200); list();
+</script>

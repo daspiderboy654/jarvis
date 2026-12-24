@@ -78,6 +78,25 @@ He can use the window in front of you: "click subscribe", "click the first video
 
 Before he sends, posts, deletes or agrees to something, he asks, unless you said exactly that, such as "click send". Before anything that looks like spending money, he always asks. He goes by the words on the button, so keep an eye on him on pages that matter.
 
+## Messaging people
+
+"Send the link for my owl tracker on GitHub to Sam on Discord." He finds the link, opens Discord, finds Sam and sends it, then takes you back to what you were doing. "Tell mum I'm running late on WhatsApp" and "open my chat with Sam" work too. It uses Discord, WhatsApp, Telegram, Instagram, Messenger, Slack, Teams or Snapchat, in the app or in your browser, wherever you are already signed in.
+
+- The first time he messages somebody, he reads out whose chat he found and what he would send, and waits for your yes. After that, asking is enough, for one message each time.
+- He learns the names of people you message, and how they get misheard. Names stay in `contacts.json` in `%USERPROFILE%\.jarvis`, and go to the AI with your requests so that it can recognise them.
+- He checks that the right chat is open before he types and again before he sends. If two people fit, he asks which one. If you had something half typed there, he leaves it alone.
+- He writes what you say with proper spelling, capital letters and punctuation.
+- He types as you would, so the chat comes to the front for a few seconds. Don't type during that time, and the PC can't be locked.
+- "Write an email to my teacher about the trip" fills in an email in Gmail for you to check. He doesn't send it.
+
+It has sent messages on the real Discord. The other apps have only been tested against stand-ins, so check the first few messages there, and please open an issue if one gives you trouble.
+
+## Finding links
+
+In the middle of a conversation, say "pull up a link for that", and he works out what "that" was. He looks at your public GitHub projects and releases, pages you visited before, YouTube and the web, and checks that a page exists before he offers it. "Copy the link to this page" works as well.
+
+To find "the page I was reading yesterday", he searches your browser history on your PC. Only the few pages that match go to the AI, and never sign-in pages, banks or addresses with a key in them. Set `FIND_IN_HISTORY = False` in `config.py` to switch this off.
+
 ## Just talking
 
 Say "Hey Jarvis, let's talk" and you can go back and forth without "Hey Jarvis" each time. Say "that's all", or go quiet for twenty seconds, to finish.
@@ -163,7 +182,7 @@ Untick **Start with Windows**, quit him, then delete this folder, the `.jarvis` 
 
 ## Tests
 
-With `%USERPROFILE%\.jarvis\venv\Scripts\python.exe`: `tests/test_parts.py` checks the tools, `tests/test_models.py` checks the other AI services, routines and alerts against stand-ins, `tests/test_screen.py` checks clicking and reading in a small practice window, `tests/test_phone.py` checks the Telegram link against a stand-in, `tests/test_phrases.py` checks your own phrases, `tests/test_phrases_aloud.py` says them out loud, `tests/test_interrupt.py` checks cutting him off, `tests/test_loop.py` holds a simulated conversation against a stand-in for Gemini, and `tests/bench_speech.py` measures speed.
+With `%USERPROFILE%\.jarvis\venv\Scripts\python.exe`: `tests/test_parts.py` checks the tools, `tests/test_models.py` checks the other AI services, routines and alerts against stand-ins, `tests/test_screen.py` checks clicking and reading in a small practice window, `tests/test_messages.py` checks finding links and messaging with practice copies of the chat apps, so nobody is messaged, `tests/test_phone.py` checks the Telegram link against a stand-in, `tests/test_phrases.py` checks your own phrases, `tests/test_phrases_aloud.py` says them out loud, `tests/test_interrupt.py` checks cutting him off, `tests/test_loop.py` holds a simulated conversation against a stand-in for Gemini, and `tests/bench_speech.py` measures speed.
 
 ## Credits
 

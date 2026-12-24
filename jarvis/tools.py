@@ -17,6 +17,8 @@ from .desktop import DESKTOP_TOOLS, _folders
 from .lookup import LOOKUP_TOOLS
 from .names import build_keyword_tools, resolve
 from .phone import PHONE_TOOLS
+from .links import build_link_tools
+from .messages import build_message_tools
 from .phrases import build_phrase_tools
 from .planner import build_planner_tools
 from .screen import build_screen_tools
@@ -161,8 +163,8 @@ def _windows_of(name: str) -> dict[int, str]:
 UNFINISHED = {".crdownload", ".part", ".partial", ".opdownload", ".download"}
 
 
-def build_tools(apps, announce, ask_deep, ask_about_screen, point_at, ask_web):
-    """announce(text) speaks out of turn; ask_deep(question) thinks for longer; ask_web(question) searches the web;
+def build_tools(apps, announce, ask_deep, ask_about_screen, point_at, ask_web, find_pages=lambda what: []):
+    """announce(text) speaks out of turn; ask_deep(question) thinks for longer; ask_web(question) searches the web; find_pages(what) gives [(title, address)];
     ask_about_screen(question) and point_at(what, picture) send the AI a picture of the screen."""
     timers = hub.timers = Timers(announce)
 
@@ -390,5 +392,5 @@ def build_tools(apps, announce, ask_deep, ask_about_screen, point_at, ask_web):
     return [open_app, close_app, switch_to_app, open_website, play_on_youtube, control_media, set_volume, set_timer, check_timers,
             take_screenshot, pc_status, lock_pc, think_hard,
             look_at_screen, search_web, tell_me_when_download_finishes, conversation_mode, more_abilities,
-            *build_screen_tools(point_at), *LOOKUP_TOOLS, *DESKTOP_TOOLS, *PHONE_TOOLS, *build_keyword_tools(apps),
+            *build_link_tools(find_pages), *build_message_tools(lambda name: open_app.call({"name": name})), *build_screen_tools(point_at), *LOOKUP_TOOLS, *DESKTOP_TOOLS, *PHONE_TOOLS, *build_keyword_tools(apps),
             *build_phrase_tools(apps), *build_planner_tools(announce)]

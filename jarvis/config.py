@@ -11,6 +11,7 @@ GEMINI_MODELS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.5-f
 THINKING = "minimal"               # minimal is quickest; low, medium and high are smarter but slower
 ASK_BACKUP_AFTER = 1.5             # seconds without an answer before the next model is asked as well
 CHOSEN_MODEL_GETS = 10             # the same, when the user picked a certain Gemini model
+BIGGER_THINKING = "low"             # for requests with several steps, such as finding something and sending it to somebody
 DEEP_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]     # for "think hard", about 3 to 7 seconds
 DEEP_THINKING = "high"
 ALERTS = True                      # speak up about a low battery, a full disk or an overheating graphics card
@@ -20,6 +21,7 @@ GIVE_UP_AFTER = 20.0               # seconds of silence from Gemini before he sa
 SEARCH_MODELS = ["gemma-4-26b-a4b-it", "gemma-4-31b-it"]      # these can search the web on Google's free tier
 SEARCH_FOR = 14.0                  # seconds to keep trying before he makes do with news and Wikipedia
 GOOGLE_SEARCH = False              # True lets the main models search too, but only works on Google's paid tier
+FIND_IN_HISTORY = True             # "send the link I was looking at": look for it in your browser history, on this PC. Only the few that match go to the AI
 NEW_CONVERSATION_AFTER = 15 * 60   # seconds of silence before the conversation starts afresh
 
 # Voice: pick one by right-clicking his icon, or add your own mix.

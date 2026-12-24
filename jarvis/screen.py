@@ -33,6 +33,9 @@ RISKY = re.compile(r"\b(?:send|post|publish|share|tweet|delete|remove|erase|unin
                    r"transfer|unsubscribe|unfriend|block|leave|(?:sign|log) ?out|book|discard|enter)\b", re.I)
 YES = re.compile(r"\b(?:yes|yeah|yep|yup|sure|do it|go ahead|go for it|please do|confirm|okay|ok)\b", re.I)
 NO = re.compile(r"\b(?:no|nope|don'?t|do not|not|never|stop|cancel|wait)\b", re.I)
+# An answer that is nothing but a yes: "sure", "yeah send it", "go on then". "Send it to Sam instead" is not one.
+AGREEING = set("yes yeah yea yep yup ya aye sure okay ok alright send share go do confirm confirmed correct right exactly absolutely definitely course perfect fine good great please".split())
+BESIDES = set("it that this to him her them the a link message now then thanks thank you sir jarvis hey just on ahead for of all sounds i said mate bro man and thats id like".split())
 _waiting = {"for": None, "since": 0.0}
 
 
@@ -44,15 +47,37 @@ def _asked_outright(word: str) -> bool:
 def needs_yes(what: str) -> str | None:
     """None if this may go ahead, otherwise what to tell the model. It can't be talked round: only the user's own words count."""
     money, risky = MONEY.search(what), RISKY.findall(what)
-    if not money and not risky:
+    if not money and (not risky or all(map(_asked_outright, risky))):
         return None
-    if _waiting["for"] == what.lower() and _waiting["since"] < hub.said_at and time.time() - _waiting["since"] < 120 and YES.search(hub.said) and not NO.search(hub.said):
+    return confirm(what)
+
+
+def agreed(said: str, also: str = "") -> bool:
+    """Whether that is a plain yes. also: words that may be in it, such as the name of the person asked about."""
+    words = re.findall(r"[^\W_]+", re.sub(r"['’]", "", said.lower()))
+    return not NO.search(said) and any(w in AGREEING for w in words) and all(w in AGREEING | BESIDES or w in also.lower().split() for w in words)
+
+
+def confirm(what: str) -> str | None:
+    """The same, for things that always need a yes."""
+    if _waiting["for"] == what.lower() and _waiting["since"] < hub.said_at and time.time() - _waiting["since"] < 120 and (YES.search(hub.said) or agreed(hub.said)) and not NO.search(hub.said):
         _waiting["for"] = None
         return None
-    if not money and all(map(_asked_outright, risky)):
-        return None
     _waiting.update({"for": what.lower(), "since": time.time()})
+    hub.question = f"Shall I go ahead with \"{what}\", sir?"
     return f'NOT DONE YET. Ask the user whether to go ahead with "{what}". If they say yes, call this again in exactly the same way.'
+
+
+def address(window: int) -> str:
+    """The address of the page a browser window shows, or "" if it isn't showing one."""
+    root, api, _ = _automation()
+    boxes = root.ElementFromHandle(window).FindAll(api.TreeScope_Descendants, root.CreatePropertyCondition(api.UIA_ControlTypePropertyId, EDIT))
+    top = min((boxes.GetElement(i) for i in range(min(boxes.Length, 30))), key=lambda b: (b.CurrentBoundingRectangle.bottom <= 0, b.CurrentBoundingRectangle.top), default=None)
+    pattern = top and top.GetCurrentPattern(api.UIA_ValuePatternId)       # the address bar is above the page
+    value = (pattern.QueryInterface(api.IUIAutomationValuePattern).CurrentValue or "").strip() if pattern else ""
+    if not re.fullmatch(r"(?:https?://)?(?:[\w-]+(?:\.[\w-]+)+|localhost)(?::\d+)?(?:/\S*)?", value):
+        return ""
+    return value if value.startswith("http") else f"https://{value}"
 
 
 # ---- finding things ----

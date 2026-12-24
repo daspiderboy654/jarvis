@@ -9,6 +9,11 @@ SOMETIMES = [(re.compile(words, re.I), set(tools.split())) for words, tools in [
     (r"\b(?:click|press|scroll|typ|writ|say|repl|answer|message|send|submit|enter|select|tab|window|page|article|screen|cop(?:y|ied)|"
      r"past|cut|undo|redo|save|find|search|log ?in|fill|button|link|box|dictat|full|snap|desktop|refresh|go to|post)",
      "scroll press_enter type_text press_shortcut read_clipboard switch_to_app"),
+    (r"\b(?:send|sent|text|messag|msg|dm|tell|ask|reply|repl|respond|share|forward|ping|chat|invite|wish|let \w+ know|discord|whats ?app|telegram|insta|"
+     r"messenger|slack|teams|snap|friend|e-?mail|gmail|letter|(?:say|write|give) .+ to)", "send_message open_chat write_email find_link read_window"),
+    (r"\b(?:link|url|address|site|website|page|article|pull|bring up|find|show me|repo|git ?hub|video|copy|share|send|was (?:on|reading|watching|looking))",
+     "find_link copy_text open_website"),
+    (r"\b(?:user ?name|my git ?hub (?:is|name|account|user))\b", "set_my_github"),
     (r"\b(?:remind|calendar|schedul|appoint|meeting|plan|list|shopping|grocer|buy|to.?do|today|tomorrow|tonight|week|month|"
      r"day|morning|afternoon|evening|night|birthday|every|timer|alarm|minute|hour|second|half|clock|at \w+|busy|free|"
      r"event|cancel|remove|delete|add|put|tick|cross|done|finish|homework|exam|brief|routine|when i say|wake|don't forget|need to|have to)|"
@@ -27,6 +32,16 @@ SOMETIMES = [(re.compile(words, re.I), set(tools.split())) for words, tools in [
     (r"\b(?:command|dash ?board|control room|hud|cent(?:re|er))", "command_centre"),
     (r"\b(?:talk|chat|listen|conversation|hey jarvis|stay|keep)", "conversation_mode"),
 ]]
+
+
+# Requests that take a few steps or some working out get more thought. The rest stay quick.
+BIGGER = re.compile(r"\b(?:send|share|forward|message|text|tell|reply|e-?mail|dm)\b.*\b(?:link|to|about|that|on)\b|\b(?:link|url)\b|\b(?:then|after that|and also|once you)\b|"
+                    r"\b(?:compare|plan|organi[sz]e|figure out|work out|sort out|decide|recommend|which (?:one|is)|should i|best way|difference|pros and cons|explain why|"
+                    r"the (?:one|thing) (?:i|we|you))\b", re.I)
+
+
+def bigger(text: str) -> bool:
+    return bool(BIGGER.search(text)) or len(text.split()) > 28
 
 
 def wanted(text: str, routines=()) -> set[str] | None:

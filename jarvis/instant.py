@@ -6,7 +6,7 @@ import random
 import re
 from datetime import datetime, timedelta
 
-from . import hub, phrases
+from . import hub, messages, phrases
 from .names import resolve, several, spoken
 from .planner import briefing, join
 from .web import SITES, browser_path
@@ -61,9 +61,11 @@ class Instant:
     def might_answer(self, said: str) -> bool:
         """Whether a rule here fits, without doing anything."""
         text = self._tidy(said)
-        return bool(phrases.lesson(said)) or any(pattern.fullmatch(text) for pattern, _ in self.RULES)
+        return messages.answer(said) is not None or bool(phrases.lesson(said)) or any(pattern.fullmatch(text) for pattern, _ in self.RULES)
 
     def answer(self, said: str) -> str | None:
+        if reply := messages.answer(said, self.tools["send_message"].call):
+            return reply
         if lesson := phrases.lesson(said):
             return self._teach(*lesson)
         text = self._tidy(said)
@@ -110,6 +112,8 @@ class Instant:
 
     def _switch(self, name: str | None, other: str | None):
         name = re.sub(r"^(?:the |my )", "", name or other)
+        if re.search(r"\b(?:and|then)\b", name):        # "switch to Discord and say hi to Sam"
+            return None
         result = self.tools["switch_to_app"].call({"name": name})
         return None if result.startswith("FAILED") else _yes(f"Switching to {name}")
 

@@ -76,6 +76,60 @@ def press(*keys: int):
     _send([(k, 0, 0) for k in keys] + [(k, 0, 2) for k in reversed(keys)])
 
 
+kernel32 = ctypes.windll.kernel32
+for _function, _gives, _takes in (
+        (user32.OpenClipboard, ctypes.c_int, [ctypes.c_void_p]), (user32.GetClipboardData, ctypes.c_void_p, [ctypes.c_uint]),
+        (user32.SetClipboardData, ctypes.c_void_p, [ctypes.c_uint, ctypes.c_void_p]), (kernel32.GlobalAlloc, ctypes.c_void_p, [ctypes.c_uint, ctypes.c_size_t]),
+        (kernel32.GlobalLock, ctypes.c_void_p, [ctypes.c_void_p]), (kernel32.GlobalUnlock, ctypes.c_int, [ctypes.c_void_p])):
+    _function.restype, _function.argtypes = _gives, _takes
+
+
+def _with_clipboard(work):
+    for _ in range(20):         # another program may be using it
+        if user32.OpenClipboard(None):
+            try:
+                return work()
+            finally:
+                user32.CloseClipboard()
+        time.sleep(0.02)
+    return None
+
+
+def clipboard_text() -> str | None:
+    """What was last copied, if it is text."""
+    def read():
+        memory = user32.GetClipboardData(13)
+        if not memory:
+            return None
+        try:
+            return ctypes.wstring_at(kernel32.GlobalLock(memory))
+        finally:
+            kernel32.GlobalUnlock(memory)
+    return _with_clipboard(read)
+
+
+def set_clipboard(text: str) -> bool:
+    data = text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-16-le") + b"\0\0"
+
+    def write():
+        memory = kernel32.GlobalAlloc(2, len(data))
+        ctypes.memmove(kernel32.GlobalLock(memory), data, len(data))
+        kernel32.GlobalUnlock(memory)
+        user32.EmptyClipboard()
+        return bool(user32.SetClipboardData(13, memory))
+    return bool(_with_clipboard(write))
+
+
+@tool
+def copy_text(text: str) -> str:
+    """Copy text or a link, so the user can paste it themselves.
+
+    Args:
+        text: What to copy.
+    """
+    return "Copied." if set_clipboard(text) else "FAILED: another program is using the clipboard."
+
+
 WIN, CTRL, ALT, SHIFT, TAB = 0x5B, 0x11, 0x12, 0x10, 0x09
 SHORTCUTS = {
     "copy": (CTRL, ord("C")), "paste": (CTRL, ord("V")), "cut": (CTRL, ord("X")), "undo": (CTRL, ord("Z")),
@@ -106,7 +160,7 @@ def type_text(text: str) -> str:
     """Type text where the user's cursor is, for dictation. It never presses Enter, so nothing gets sent.
 
     Args:
-        text: Exactly what to type, with punctuation.
+        text: Exactly what to type. For anything somebody will read, use perfect spelling, capital letters and punctuation. For a search or a name, just the words.
     """
     units = " ".join(text.split()).encode("utf-16-le")
     codes = [int.from_bytes(units[i:i + 2], "little") for i in range(0, len(units), 2)]
@@ -281,4 +335,4 @@ def screen_jpeg() -> bytes:
     return data.getvalue()
 
 
-DESKTOP_TOOLS = [press_shortcut, type_text, open_file, read_file, take_note, remember, forget, set_brightness, read_clipboard]
+DESKTOP_TOOLS = [press_shortcut, type_text, open_file, read_file, take_note, remember, forget, set_brightness, read_clipboard, copy_text]

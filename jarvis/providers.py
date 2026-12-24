@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import keyring
@@ -112,9 +113,9 @@ class Gemini:
                     raise
 
 
-    def search(self, question: str) -> str | None:
+    def search(self, question: str, pages: bool = False):
         """Google the answer. The models that may do this for free are often busy, so both are asked, again and again,
-        until one answers or time runs out."""
+        until one answers or time runs out. pages: give the pages it used, as (title, address), instead of the answer."""
         answers, end = queue.Queue(), time.time() + config.SEARCH_FOR
         settings = types.GenerateContentConfig(
             system_instruction=SEARCH_SYSTEM.format(datetime.now()), tools=[types.Tool(google_search=types.GoogleSearch())],
@@ -126,7 +127,7 @@ class Gemini:
                     found = self.client.models.generate_content(model=model, contents=question, config=settings).candidates[0]
                     text = "".join(p.text or "" for p in found.content.parts if not p.thought).strip()
                     if text and found.grounding_metadata and found.grounding_metadata.web_search_queries:
-                        return answers.put(text)
+                        return answers.put(_pages(found, text) if pages else text)
                 except genai.errors.APIError as e:
                     if e.code not in (500, 503, 504):
                         return answers.put(None)
@@ -143,6 +144,25 @@ class Gemini:
             except queue.Empty:
                 break
         return None
+
+
+def _pages(found, text: str) -> list[tuple[str, str]]:
+    """The web pages behind a search answer: named in it first, then its sources. Google gives those as addresses that lead to the real one."""
+    named = [("", address.rstrip(".,;:")) for address in re.findall(r"https?://[^\s<>\"')\]]+", text)]
+    def real(chunk):
+        class Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *_):
+                return None
+        try:
+            urllib.request.build_opener(Stay).open(urllib.request.Request(chunk.web.uri, method="HEAD"), timeout=5)
+        except urllib.error.HTTPError as e:
+            return (chunk.web.title or "", e.headers["Location"]) if e.headers.get("Location", "").startswith("http") else None
+        except (OSError, ValueError):
+            pass
+        return None
+    chunks = [c for c in found.grounding_metadata.grounding_chunks or [] if c.web and c.web.uri][:5]
+    with ThreadPoolExecutor(5) as pool:
+        return named + [page for page in pool.map(real, chunks) if page]
 
 
 class Compatible:

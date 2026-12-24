@@ -9,7 +9,7 @@ import numpy as np
 import onnxruntime as ort
 from scipy.signal import butter, sosfilt
 
-from . import config, phrases
+from . import config, messages, phrases
 
 ort.set_default_logger_severity(3)
 TTS_RATE = 24000
@@ -65,7 +65,8 @@ class Ears:
 
     @property
     def hint(self) -> str:
-        return "".join(f"{name.capitalize()}, Jarvis. " for name in phrases.names()[:3]) + self.examples
+        return "".join(f"{name.capitalize()}, Jarvis. " for name in phrases.names()[:3]) + (
+            f"Send it to {', '.join(friends)}. " if (friends := messages.names()) else "") + self.examples
 
     def transcribe(self, audio: np.ndarray) -> str:
         """audio: mono float32 at 16 kHz."""

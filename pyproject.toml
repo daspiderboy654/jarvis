@@ -1,6 +1,6 @@
 [project]
 name = "jarvis"
-version = "2.1.0"
+version = "2.2.0"
 description = "A fast local voice assistant that thinks with the AI model you choose"
 requires-python = "==3.12.*"
 dependencies = [
