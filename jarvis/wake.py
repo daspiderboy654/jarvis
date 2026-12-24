@@ -1,4 +1,4 @@
-"""Listens for "Hey Jarvis"."""
+"""Listens for "Hey Jarvis", and notices when something might be one of the user's own phrases."""
 import os
 from collections import deque
 
@@ -22,6 +22,7 @@ class WakeWord:
         for part, file in (("melspec_model", "melspectrogram"), ("embedding_model", "embedding_model")):
             setattr(self.audio, part, ort.InferenceSession(
                 os.path.join(FOLDER, file + ".onnx"), options, providers=["CPUExecutionProvider"]))
+        self.score = 0.0        # how much the last second sounded like "Hey Jarvis", from 0 to 1
         self.blank = self.audio.feature_buffer.copy()
         self.forget()
 
@@ -35,4 +36,5 @@ class WakeWord:
         self.audio.accumulated_samples = 0
 
     def heard(self, frame: np.ndarray) -> bool:
-        return max(self.model.predict(frame).values()) >= config.WAKE_THRESHOLD
+        self.score = float(max(self.model.predict(frame).values()))
+        return self.score >= config.WAKE_THRESHOLD

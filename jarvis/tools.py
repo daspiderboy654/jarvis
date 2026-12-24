@@ -13,11 +13,13 @@ from pathlib import Path
 import psutil
 
 from . import hub
-from .desktop import DESKTOP_TOOLS
+from .desktop import DESKTOP_TOOLS, _folders
 from .lookup import LOOKUP_TOOLS
 from .names import build_keyword_tools, resolve
 from .phone import PHONE_TOOLS
+from .phrases import build_phrase_tools
 from .planner import build_planner_tools
+from .screen import build_screen_tools
 from .toolkit import tool
 from .web import open_url, youtube_url
 
@@ -156,9 +158,12 @@ def _windows_of(name: str) -> dict[int, str]:
     return found
 
 
-def build_tools(apps, announce, ask_deep, ask_about_screen):
-    """announce(text) speaks out of turn; ask_deep(question) thinks for longer;
-    ask_about_screen(question) sends Gemini a picture of the screen."""
+UNFINISHED = {".crdownload", ".part", ".partial", ".opdownload", ".download"}
+
+
+def build_tools(apps, announce, ask_deep, ask_about_screen, point_at, ask_web):
+    """announce(text) speaks out of turn; ask_deep(question) thinks for longer; ask_web(question) searches the web;
+    ask_about_screen(question) and point_at(what, picture) send the AI a picture of the screen."""
     timers = hub.timers = Timers(announce)
 
     @tool
@@ -336,7 +341,54 @@ def build_tools(apps, announce, ask_deep, ask_about_screen):
         """
         return ask_about_screen(question)
 
+    @tool
+    def search_web(question: str) -> str:
+        """Search the web. Use it for anything current or that you aren't sure of: prices, opening times, results,
+        fixtures, releases, reviews, how to fix something, who holds a job now.
+
+        Args:
+            question: A full question that makes sense by itself, with names and places filled in.
+        """
+        return ask_web(question)
+
+    @tool
+    def tell_me_when_download_finishes() -> str:
+        """Watch the downloads now in progress and tell the user aloud when they are done."""
+        folder = _folders().get("downloads")
+        started = {p for p in folder.iterdir() if p.suffix.lower() in UNFINISHED} if folder else set()
+        if not started:
+            return "FAILED: nothing is downloading in the Downloads folder."
+        before = set(folder.iterdir())
+
+        def watch():
+            end = time.time() + 12 * 3600
+            while time.time() < end and any(p.exists() for p in started):
+                time.sleep(2)
+            if time.time() < end:
+                new = [p for p in folder.iterdir() if p not in before or p in {s.with_suffix("") for s in started}]
+                announce("Sir, your download has finished." if new else "Sir, that download has stopped without finishing.")
+        threading.Thread(target=watch, daemon=True).start()
+        return "Watching it."
+
+    @tool
+    def conversation_mode(on: bool) -> str:
+        """Keep listening after each answer, so the user can talk without saying "Hey Jarvis" every time.
+
+        Args:
+            on: true when they want to chat or talk for a while, false when they are done.
+        """
+        hub.hands_free = on
+        return "On. It ends when they say \"that's all\" or go quiet." if on else "Off."
+
+    @tool
+    def more_abilities() -> str:
+        """Get the rest of your tools, when none of these fits what the user wants. You have others for reminders, calendar,
+        lists, timers, routines, files, notes, closing and switching apps, scrolling, typing, keyboard shortcuts, news,
+        PC status, brightness, screenshots, locking, keywords, memory and the user's phone."""
+        return "You have all of your tools now. Carry on with the request."
+
     return [open_app, close_app, switch_to_app, open_website, play_on_youtube, control_media, set_volume, set_timer, check_timers,
             take_screenshot, pc_status, lock_pc, think_hard,
-            look_at_screen, *LOOKUP_TOOLS, *DESKTOP_TOOLS, *PHONE_TOOLS, *build_keyword_tools(apps),
-            *build_planner_tools(announce)]
+            look_at_screen, search_web, tell_me_when_download_finishes, conversation_mode, more_abilities,
+            *build_screen_tools(point_at), *LOOKUP_TOOLS, *DESKTOP_TOOLS, *PHONE_TOOLS, *build_keyword_tools(apps),
+            *build_phrase_tools(apps), *build_planner_tools(announce)]

@@ -9,7 +9,7 @@ import numpy as np
 import onnxruntime as ort
 from scipy.signal import butter, sosfilt
 
-from . import config
+from . import config, phrases
 
 ort.set_default_logger_severity(3)
 TTS_RATE = 24000
@@ -47,7 +47,7 @@ class Ears:
     def __init__(self):
         import ctranslate2
         from faster_whisper import WhisperModel
-        gpu = has_gpu()
+        gpu = self.quick = has_gpu()
         kinds = ctranslate2.get_supported_compute_types("cuda") if gpu else set()
         folders = [config.MODELS / name for name in (("whisper", "whisper-small") if gpu else ("whisper-small", "whisper"))]
         folder = next((f for f in folders if (f / "model.bin").exists()), folders[0])
@@ -56,10 +56,16 @@ class Ears:
         # Showing it a few example commands and names makes it much better at hearing them. Keep this short:
         # listing every app on the PC made it worse.
         extra = f" {', '.join(config.EXTRA_WORDS)}." if config.EXTRA_WORDS else ""
-        self.hint = ("Hey Jarvis, open WhatsApp Web in Brave. Play a song on YouTube. "
-                     f"Open Insta, Spotify, Discord, CapCut, Roblox Studio, Google Chrome.{extra}")
+        self.examples = ("Hey Jarvis, open WhatsApp Web in Brave. Play a song on YouTube. "
+                         f"Open Insta, Spotify, Discord, CapCut, Roblox Studio, Google Chrome.{extra}")
         self.lock = threading.Lock()        # the phone link uses it too
+        self.window, encode = None, self.model.encode
+        self.model.encode = lambda features: encode(features if self.window is None else features[..., :self.window])
         self.transcribe(np.zeros(16000, dtype=np.float32))      # warm up the GPU
+
+    @property
+    def hint(self) -> str:
+        return "".join(f"{name.capitalize()}, Jarvis. " for name in phrases.names()[:3]) + self.examples
 
     def transcribe(self, audio: np.ndarray) -> str:
         """audio: mono float32 at 16 kHz."""
@@ -69,11 +75,34 @@ class Ears:
                 condition_on_previous_text=False, without_timestamps=True)
             return " ".join(s.text.strip() for s in segments if s.avg_logprob > self._needed(s.text))
 
+    def glance(self, audio: np.ndarray) -> str:
+        """A rough version several times sooner, for a head start only. Whisper always works on 30 seconds, mostly silence;
+        this skips most of that, which can make it repeat itself or mishear. Never act on it without checking."""
+        with self.lock:
+            self.window = max(300, min(3000, round((len(audio) / 16000 + 2) * 50) * 2))
+            try:
+                segments, _ = self.model.transcribe(
+                    audio, language=config.LANGUAGE, beam_size=1, temperature=0, initial_prompt=self.hint,
+                    condition_on_previous_text=False, without_timestamps=True, max_new_tokens=8 + round(len(audio) / 16000 * 5))
+                return without_repeats(" ".join(s.text.strip() for s in segments if s.avg_logprob > self._needed(s.text)))
+            finally:
+                self.window = None
+
     def _needed(self, text: str) -> float:
         """How confident it must be. Given only noise, Whisper repeats its examples or says "thank you",
         at about -0.6. Real speech scores above -0.35."""
         words = text.strip(" .,!?").lower()
         return -0.45 if words in self.hint.lower() or words == "thank you" else -0.8
+
+
+def without_repeats(text: str) -> str:
+    """"Open Spotify. Open Spotify. Open" becomes "Open Spotify."."""
+    words = text.split()
+    plain = [re.sub(r"\W", "", w).lower() for w in words]
+    for size in range(1, len(words) // 2 + 1):
+        if all(w == plain[i % size] for i, w in enumerate(plain[:-1])):      # the last word may be cut off
+            return " ".join(words[:size])
+    return text
 
 
 class Voice:
@@ -128,7 +157,8 @@ _END = re.compile(r"[.!?…]+[\"')\]]*(?=\s)|\n+")
 def split_sentences(buffer: str, first: bool = False) -> tuple[list[str], str]:
     """Take the finished sentences off the front of a growing text buffer.
 
-    With first=True a long opening clause may end at a comma, so speech starts sooner.
+    With first=True a long opening clause may end at a comma, so speech starts sooner, as long as
+    more than a word or two follows it.
     """
     sentences, start = [], 0
     for match in _END.finditer(buffer):
@@ -138,7 +168,7 @@ def split_sentences(buffer: str, first: bool = False) -> tuple[list[str], str]:
         sentences.append(piece)
         start = match.end()
     if first and not sentences:
-        clause = re.match(r".{45,}?[,;:](?=\s)", buffer, re.S)
+        clause = re.match(r".{30,}?[,;:](?=\s+(?!sir\b).{12})", buffer, re.S)
         if clause:
             return [clause.group().strip()], buffer[clause.end():]
     return sentences, buffer[start:]

@@ -17,6 +17,7 @@ from . import __version__, providers, update
 from .dashboard import Dashboard
 from .guard import Guard
 from .model_window import ModelWindow
+from .phrase_window import PhraseWindow
 from .planner import greeting
 
 LOG = config.HOME / "jarvis.log"
@@ -205,12 +206,13 @@ class App(QObject):
         login = self.menu.addAction("Start with Windows", lambda: self.start_with_windows(login.isChecked()))
         login.setCheckable(True)
         login.setChecked(startup.load("start_with_windows", True))
+        self.phrases_item = self.menu.addAction("My phrases", self.edit_phrases)
         self.menu.addAction("My keywords", self.edit_keywords)
         self.phone_item = self.menu.addAction("Connect my phone", self.connect_phone)
         self.menu.addAction("What he heard and did", lambda: subprocess.Popen(["notepad.exe", str(LOG)]))
         self.menu.addSeparator()
         self.menu.addAction("Quit Jarvis", self.quit)
-        for item in (self.talk, self.pause, self.voices.menuAction(), self.phone_item, self.model_item):
+        for item in (self.talk, self.pause, self.voices.menuAction(), self.phone_item, self.model_item, self.phrases_item):
             item.setEnabled(False)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(lambda why: why == QSystemTrayIcon.ActivationReason.Trigger and self.poke())
@@ -281,7 +283,7 @@ class App(QObject):
             action.setCheckable(True)
             action.setChecked(name == self.jarvis.voice.name)
             group.addAction(action)
-        for item in (self.talk, self.pause, self.voices.menuAction(), self.phone_item, self.model_item):
+        for item in (self.talk, self.pause, self.voices.menuAction(), self.phone_item, self.model_item, self.phrases_item):
             item.setEnabled(True)
         self.show_phone_state()
         self.show_model()
@@ -372,6 +374,10 @@ class App(QObject):
     def choose_voice(self, name: str):
         self.jarvis.voice.choose(name)
         self.jarvis.announcements.put("Good evening, sir. How does this sound?")
+
+    def edit_phrases(self):
+        self.phrase_box = PhraseWindow(self.jarvis.brain.apps)
+        self.phrase_box.show()
 
     def edit_keywords(self):
         names.make_file()

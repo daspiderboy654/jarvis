@@ -8,7 +8,7 @@ import time
 import traceback
 from datetime import datetime, timedelta
 
-from . import config, hub, lookup
+from . import config, hub, lookup, phrases
 from .toolkit import tool
 
 FILE = config.HOME / "planner.json"
@@ -153,8 +153,8 @@ class Planner:
 
 
 def greeting() -> str:
-    hour = datetime.now().hour
-    return f"Good {'morning' if 4 <= hour < 12 else 'afternoon' if 12 <= hour < 18 else 'evening'}, sir."
+    part = phrases.period()
+    return f"Good {'evening' if part == 'night' else part}, sir."
 
 
 def briefing() -> str:
@@ -212,7 +212,8 @@ def build_planner_tools(announce):
 
     @tool
     def check_calendar(days: int = 7) -> str:
-        """Read what is coming up in the user's calendar.
+        """Read what is coming up in the user's calendar. It is your own calendar on this PC. You can't see Google Calendar,
+        Outlook or any other: if they ask about one of those, say so first.
 
         Args:
             days: How many days ahead to look, counting today as 1.
@@ -298,7 +299,8 @@ def build_planner_tools(announce):
 
     @tool
     def save_routine(name: str, steps: str) -> str:
-        """Save several actions under one name, so the user can say the name to do them all, e.g. "movie time".
+        """Save several actions under one name, so the user can say the name to do them all, e.g. "movie time". If it is
+        mostly opening apps, or should start a chat, use save_phrase.
 
         Args:
             name: What the user will say, without "routine".

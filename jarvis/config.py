@@ -17,7 +17,9 @@ ALERTS = True                      # speak up about a low battery, a full disk o
 PHONE_REMINDERS_IN_HIS_VOICE = True     # False sends reminders to your phone as plain text
 REMEMBER_TURNS = 12                # how much of the conversation he keeps in mind
 GIVE_UP_AFTER = 20.0               # seconds of silence from Gemini before he says it is too slow
-GOOGLE_SEARCH = False              # True adds full web search, but only works on Google's paid tier
+SEARCH_MODELS = ["gemma-4-26b-a4b-it", "gemma-4-31b-it"]      # these can search the web on Google's free tier
+SEARCH_FOR = 14.0                  # seconds to keep trying before he makes do with news and Wikipedia
+GOOGLE_SEARCH = False              # True lets the main models search too, but only works on Google's paid tier
 NEW_CONVERSATION_AFTER = 15 * 60   # seconds of silence before the conversation starts afresh
 
 # Voice: pick one by right-clicking his icon, or add your own mix.
@@ -36,8 +38,11 @@ DEFAULT_VOICE = "Butler"
 MIC = None
 SPEAKER = None
 WAKE_THRESHOLD = 0.5        # lower = easier to wake, more false alarms
+PHRASE_THRESHOLD = 0.006     # above this he checks whether you said one of your own phrases; ordinary talk scores about 0.001
 SPEECH_THRESHOLD = 0.5      # how sure it must be that a sound is speech
 END_SILENCE = 0.65          # seconds of quiet that mean you finished; raise it if you get cut off
+UNFINISHED_SILENCE = 2.0    # the same, when your sentence sounds unfinished, such as "remind me to"
+HEAD_START = True           # start thinking as soon as you pause, before it is certain you have finished
 IGNORE_QUIETER_BY = 9       # ignore voices this many decibels quieter than your "Hey Jarvis"
 LONGEST_REQUEST = 20        # seconds
 LANGUAGE = "en"
@@ -45,3 +50,4 @@ EXTRA_WORDS = []            # names he keeps getting wrong, e.g. ["Ahmed", "Birm
 FOLLOW_UP = "questions"     # when you can reply without "Hey Jarvis": "questions" (he asked you one), "always" or "never"
 INSTANT_COMMANDS = True     # do simple things like "open Spotify" on the PC, without asking Gemini
 FOLLOW_UP_WINDOW = 6.0      # how many seconds you get to do that
+HANDS_FREE_WINDOW = 20.0    # the same, after "let's talk"

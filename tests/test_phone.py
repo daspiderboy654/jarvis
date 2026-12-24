@@ -9,6 +9,7 @@ os.environ["GOOGLE_GEMINI_BASE_URL"] = fake_gemini.start()
 import keyring
 from jarvis import config, hub, phone, planner, startup
 planner.FILE, startup.FILE = (Path(tempfile.mkdtemp(), n) for n in ("planner.json", "menu.json"))     # never the user's own
+from jarvis import phrases; phrases.FILE = planner.FILE.with_name("phrases.json")
 kept = {}       # nor their real token
 keyring.get_password = lambda *place: kept.get(place)
 keyring.set_password = lambda service, name, value: kept.__setitem__((service, name), value)
@@ -95,4 +96,18 @@ bot, code = link.begin(TOKEN)
 for guess in range(5): text_from(STRANGER, f"{guess:08x}")
 text_from(STRANGER, code); time.sleep(3); assert not link.linked and len(sent) == 12
 print("PASS five wrong guesses cancel the code")
+import urllib.error
+real_open, tries = phone.urllib.request.urlopen, []
+def shaky(asked, timeout):
+    if "sendMessage" in asked.full_url:
+        tries.append(asked)
+        if len(tries) < 3: raise urllib.error.URLError(ConnectionResetError("dropped"))
+    return real_open(asked, timeout=timeout)
+phone.urllib.request.urlopen = shaky; phone.request(TOKEN, "sendMessage", chat_id=ME, text="Still here, sir.")
+assert len(tries) == 3 and len(sent) == 13 and "Still here" in said(sent[-1]); tries.clear()
+def dead(asked, timeout): tries.append(asked); raise urllib.error.URLError("no internet")
+phone.urllib.request.urlopen = dead
+try: phone.request(TOKEN, "sendMessage", chat_id=ME, text="x"); assert False
+except OSError as e: assert "sendMessage" in tries[-1].full_url and "SECRET" not in str(e)
+print("PASS a dropped connection doesn't lose his reply")
 print("ALL PASSED", flush=True); os._exit(0)

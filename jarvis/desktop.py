@@ -1,10 +1,13 @@
 """Typing, shortcuts, files, screen, notes and memory."""
 import ctypes
+import html
 import io
 import json
 import os
+import re
 import subprocess
 import time
+import zipfile
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
@@ -21,9 +24,14 @@ class _Keyboard(ctypes.Structure):
                 ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
 
 
+class _Mouse(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG), ("data", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+
 class _Input(ctypes.Structure):
     class _Union(ctypes.Union):
-        _fields_ = [("keyboard", _Keyboard), ("padding", ctypes.c_byte * 32)]
+        _fields_ = [("keyboard", _Keyboard), ("mouse", _Mouse), ("padding", ctypes.c_byte * 32)]
     _fields_ = [("type", wintypes.DWORD), ("union", _Union)]
 
 
@@ -34,6 +42,38 @@ def _send(events: list[tuple[int, int, int]]):
         item.type = 1
         item.union.keyboard = _Keyboard(vk, char, flags, 0, 0)
     user32.SendInput(len(inputs), inputs, ctypes.sizeof(_Input))
+
+
+def click_at(x: int, y: int, how: str = "left"):
+    """Click there the way a hand would. The pointer is pinned to the spot meanwhile, so the user moving the mouse can't
+    make it land somewhere else, and the button is held for a moment, because some programs ignore an instant click."""
+    left, top, wide, high = (user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))      # all the screens together
+    place = round((x - left + 0.5) * 65536 / wide), round((y - top + 0.5) * 65536 / high)
+
+    def mouse(action: int):
+        event = _Input(type=0)
+        event.union.mouse = _Mouse(*place, 0, action | 0x01 | 0x8000 | 0x4000, 0, 0)
+        user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_Input))
+
+    down, up = (0x08, 0x10) if how == "right" else (0x02, 0x04)
+    before = wintypes.RECT()
+    user32.GetClipCursor(ctypes.byref(before))
+    user32.ClipCursor(ctypes.byref(wintypes.RECT(x, y, x + 1, y + 1)))
+    try:
+        mouse(0)
+        time.sleep(0.03)
+        for _ in range(2 if how == "double" else 1):
+            mouse(down)
+            time.sleep(0.04)
+            mouse(up)
+            time.sleep(0.04)
+    finally:
+        user32.ClipCursor(ctypes.byref(before))
+
+
+def press(*keys: int):
+    """Press keys together."""
+    _send([(k, 0, 0) for k in keys] + [(k, 0, 2) for k in reversed(keys)])
 
 
 WIN, CTRL, ALT, SHIFT, TAB = 0x5B, 0x11, 0x12, 0x10, 0x09
@@ -57,7 +97,7 @@ def press_shortcut(name: str) -> str:
     keys = SHORTCUTS.get(name)
     if not keys:
         return f"FAILED: unknown shortcut. Use one of {', '.join(SHORTCUTS)}."
-    _send([(k, 0, 0) for k in keys] + [(k, 0, 2) for k in reversed(keys)])
+    press(*keys)
     return "Done."
 
 
@@ -73,7 +113,7 @@ def type_text(text: str) -> str:
     for code in codes:
         _send([(0, code, 4), (0, code, 6)])     # 4 = unicode, 2 = key up
         time.sleep(0.002)
-    return "Typed it. The user has to press Enter or send it themselves."
+    return "Typed it, but not sent. Use press_enter only if the user asked for it to be sent or searched."
 
 
 # Opening these can't run a program, unlike .exe, .bat or .lnk.
@@ -124,6 +164,41 @@ def open_file(name: str) -> str:
     os.startfile(matches[0])
     others = f" Other matches: {', '.join(p.name for p in matches[1:4])}." if matches[1:] else ""
     return f"Opened {matches[0].name}.{others}"
+
+
+def _text_of(path: Path) -> str | None:
+    """What a document says, or None if this kind can't be read here."""
+    kind = path.suffix.lower()
+    if kind in (".txt", ".md", ".csv", ".rtf"):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        return re.sub(r"\\[a-z]+-?\d* ?|[{}]", "", text) if kind == ".rtf" else text
+    if kind in (".docx", ".pptx"):
+        with zipfile.ZipFile(path) as parts:
+            pages = [n for n in parts.namelist() if n == "word/document.xml" or re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]
+            pages.sort(key=lambda n: int(re.sub(r"\D", "", n) or 0))
+            if sum(parts.getinfo(n).file_size for n in pages) > 50_000_000:
+                return None
+            text = "\n".join(parts.read(n).decode("utf-8", "replace") for n in pages)
+        return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</(?:w|a):p>", "\n", text)))
+    return None
+
+
+@tool
+def read_file(name: str) -> str:
+    """Read a Word, PowerPoint or text document from the user's folders without opening it, to summarise it or answer
+    questions about it. For a PDF, open it and then use read_window.
+
+    Args:
+        name: Words from the file name, e.g. "history essay".
+    """
+    matches = [p for p in _find(name) if p.suffix.lower() in (".txt", ".md", ".csv", ".rtf", ".docx", ".pptx")]
+    if not matches:
+        return f"FAILED: no Word, PowerPoint or text file has {name!r} in its name."
+    try:
+        text = (_text_of(matches[0]) or "").strip()
+    except (OSError, zipfile.BadZipFile, KeyError) as e:
+        return f"FAILED: {matches[0].name} can't be read ({type(e).__name__})."
+    return f"{matches[0].name}:\n{text[:14000]}" if text else f"FAILED: {matches[0].name} has no text in it."
 
 
 @tool
@@ -206,4 +281,4 @@ def screen_jpeg() -> bytes:
     return data.getvalue()
 
 
-DESKTOP_TOOLS = [press_shortcut, type_text, open_file, take_note, remember, forget, set_brightness, read_clipboard]
+DESKTOP_TOOLS = [press_shortcut, type_text, open_file, read_file, take_note, remember, forget, set_brightness, read_clipboard]

@@ -4,3 +4,5 @@ timers = None               # the running Timers
 planner = None              # the calendar and lists
 phone = None                # the link to the user's phone, once Jarvis is running
 asked = 0                   # requests since he started
+said, said_at = "", 0.0     # the user's latest words, and when
+hands_free = False          # in a conversation that needs no "Hey Jarvis"

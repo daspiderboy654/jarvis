@@ -7,16 +7,17 @@ from jarvis.tools import Apps, _volume, _windows_of, build_tools
 import tempfile
 from jarvis import hub, names, planner, startup
 planner.FILE, startup.FILE, names.FILE = (Path(tempfile.mkdtemp(), n) for n in ("planner.json", "menu.json", "keywords.txt"))     # never the user's own
+from jarvis import phrases; phrases.FILE = planner.FILE.with_name("phrases.json")
 
 assert split_sentences("Hello there. How are") == (["Hello there."], " How are")
 assert split_sentences("Dr. Smith is in. Yes")[0] == ["Dr. Smith is in."]
 assert split_sentences("It costs 3.5 pounds")[0] == []
-assert split_sentences("Well, as it happens there are a few of those around here, and", first=True)[0] == ["Well, as it happens there are a few of those around here,"]
+assert split_sentences("Well, as it happens there are a few of those around here, and more of them", first=True)[0] == ["Well, as it happens there are a few of those around here,"]
 assert clean_for_speech("**Bold** [site](https://x.y) https://a.b/c") == "Bold site the link"
 
 said = []
 apps = Apps()
-t = {x.name: x for x in build_tools(apps, said.append, lambda q: "deep", lambda q: "screen")}
+t = {x.name: x for x in build_tools(apps, said.append, lambda q: "deep", lambda q: "screen", lambda what, picture: "{}", lambda q: "web")}
 for name in ("spotify", "file explorer", "chrome", "discord", "note pad", "calculator", "settings", "visual studio code", "zorblax studio"):
     print(f"{name:20} -> {apps.find(name)}")
 before = round(_volume().GetMasterVolumeLevelScalar() * 100)
@@ -61,7 +62,7 @@ for said_, expect in {
     "Open insta and Chrome": [("open_website", {"url": "https://www.instagram.com"}), ("open_app", {"name": "Google Chrome"})],
     "Open TikTok on Brave": [("open_website", {"url": "https://www.tiktok.com", "browser": "brave"})],
     "Open Google": [("open_website", {"url": "https://www.google.com"})], "open files": [("open_app", {"name": "File Explorer"})],
-    "When I say homework, open Google Docs.": [("add_keyword", {"keyword": "homework", "opens": "google docs"})],
+    "When I say homework, open Google Docs.": [("save_phrase", {"phrase": "homework", "open": "google docs", "add": False})],
     "Turn the volume down to twenty.": [("set_volume", {"level": 20})], "Set the volume to 45%": [("set_volume", {"level": 45})],
     "Turn it up a bit": [("set_volume", {"change": 12})], "Turn down the music": [("set_volume", {"change": -12})], "Mute.": [("set_volume", {"mute": True})],
     "Set a timer for five minutes": [("set_timer", {"seconds": 300, "label": "5 minute timer"})],

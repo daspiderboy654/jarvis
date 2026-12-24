@@ -18,7 +18,7 @@ from email.utils import parsedate_to_datetime
 import keyring
 import numpy as np
 
-from . import config, hub, startup
+from . import config, hub, phrases, startup
 from .toolkit import tool
 
 API = "https://api.telegram.org"
@@ -45,6 +45,17 @@ class TelegramError(RuntimeError):
         self.status = status
 
 
+def _open(asked: urllib.request.Request, wait: float, tries: int):
+    """Try again if the connection fails before Telegram has the whole message. Later than that, it could arrive twice."""
+    for left in reversed(range(tries)):
+        try:
+            return urllib.request.urlopen(asked, timeout=wait)
+        except urllib.error.URLError as e:
+            if isinstance(e, urllib.error.HTTPError) or not left:
+                raise
+            time.sleep(tries - left)
+
+
 def request(token: str, method: str, files: dict | None = None, wait: float = 20, **fields):
     """Call Telegram. files: field name -> (file name, bytes). Errors never include the token."""
     global clock_ahead
@@ -61,7 +72,7 @@ def request(token: str, method: str, files: dict | None = None, wait: float = 20
         body, kind = json.dumps(fields).encode(), "application/json"
     try:
         asked = urllib.request.Request(f"{API}/bot{token}/{method}", body, {"Content-Type": kind})
-        with urllib.request.urlopen(asked, timeout=wait) as answer:
+        with _open(asked, wait, tries=1 if method == "getUpdates" else 3) as answer:
             if date := answer.headers["Date"]:
                 clock_ahead = time.time() - parsedate_to_datetime(date).timestamp()
             return json.load(answer)["result"]
@@ -269,10 +280,13 @@ class Phone:
         return self.jarvis.ears.transcribe(from_voice_message(data)).strip()
 
     def _answer(self, text: str) -> str:
-        from .brain import FILLERS, explain
+        from .brain import FILLERS, LOOKING, explain
         hub.asked += 1
         said = []
         try:
+            if entry := phrases.pick(phrases.find(text) or ""):
+                self.jarvis.carry_out(entry, said.append, threading.Event(), FROM_PHONE)
+                return "\n".join(line.strip() for line in "".join(said).splitlines() if line.strip())
             if config.INSTANT_COMMANDS and (reply := self.jarvis.instant.answer(text)):
                 self.jarvis.brain.mention(text, reply)
                 return reply
@@ -281,7 +295,7 @@ class Phone:
             print(f"   [problem: {type(e).__name__}: {e}]", flush=True)
             said.append("\n" + explain(e))
         lines = [line.strip() for line in "".join(said).splitlines() if line.strip()]
-        if len(lines) > 1 and lines[0] in FILLERS:      # "On it, sir" is for filling a silence
+        if len(lines) > 1 and lines[0] in FILLERS + LOOKING:      # "On it, sir" is for filling a silence
             lines = lines[1:]
         return "\n".join(lines) or "Done, sir."
 

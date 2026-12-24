@@ -3,10 +3,14 @@ so another service can be added with one more line in PROVIDERS."""
 import base64
 import http.client
 import json
+import queue
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime
 
 import keyring
 from google import genai
@@ -24,6 +28,9 @@ PROVIDERS = {
     "Ollama": ("http://localhost:11434/v1", "", "Free and private: runs on this PC. Install Ollama and download a model that supports tools first."),
     "LM Studio": ("http://localhost:1234/v1", "", "Free and private: runs on this PC. Load a model and start its local server first."),
 }
+SEARCH_SYSTEM = """Today is {0:%A} {0.day} {0:%B %Y}. You are the web search of a voice assistant. Always search Google before you \
+answer; never rely on what you already know. Answer in under 70 words of plain speech from the results, with exact names, \
+dates and numbers, and no markdown. Say so if the results don't settle it."""
 AUTOMATIC = "Automatic (fastest)"       # Gemini only: the list in config.py
 NOT_CHAT = re.compile(r"embed|whisper|tts|image|audio|realtime|moderation|transcri|sora|dall-e|live|robotics|guard|veo|imagen|omni|"
                       r"computer-use|banana|deep-research|instruct$|davinci|babbage", re.I)
@@ -103,6 +110,39 @@ class Gemini:
             except genai.errors.ClientError as e:
                 if e.code != 400 or "thinking" not in str(e).lower() or level == levels[-1]:
                     raise
+
+
+    def search(self, question: str) -> str | None:
+        """Google the answer. The models that may do this for free are often busy, so both are asked, again and again,
+        until one answers or time runs out."""
+        answers, end = queue.Queue(), time.time() + config.SEARCH_FOR
+        settings = types.GenerateContentConfig(
+            system_instruction=SEARCH_SYSTEM.format(datetime.now()), tools=[types.Tool(google_search=types.GoogleSearch())],
+            thinking_config=types.ThinkingConfig(thinking_level="minimal"))
+
+        def ask(model):
+            while time.time() < end and answers.empty():
+                try:
+                    found = self.client.models.generate_content(model=model, contents=question, config=settings).candidates[0]
+                    text = "".join(p.text or "" for p in found.content.parts if not p.thought).strip()
+                    if text and found.grounding_metadata and found.grounding_metadata.web_search_queries:
+                        return answers.put(text)
+                except genai.errors.APIError as e:
+                    if e.code not in (500, 503, 504):
+                        return answers.put(None)
+                except Exception:       # an empty answer or a lost connection
+                    pass
+                time.sleep(0.7)
+
+        for model in config.SEARCH_MODELS:
+            threading.Thread(target=ask, args=(model,), daemon=True).start()
+        for _ in config.SEARCH_MODELS:
+            try:
+                if text := answers.get(timeout=max(0.1, end - time.time())):
+                    return text
+            except queue.Empty:
+                break
+        return None
 
 
 class Compatible:

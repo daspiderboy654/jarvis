@@ -6,8 +6,8 @@ import random
 import re
 from datetime import datetime, timedelta
 
-from . import hub
-from .names import resolve
+from . import hub, phrases
+from .names import resolve, several, spoken
 from .planner import briefing, join
 from .web import SITES, browser_path
 
@@ -51,11 +51,22 @@ class Instant:
         result = self.tools[tool].call(arguments)
         return f"That didn't work, sir. {result.removeprefix('FAILED: ')}" if result.startswith("FAILED") else reply
 
-    def answer(self, said: str) -> str | None:
+    def _tidy(self, said: str) -> str:
         text = re.sub(r"[^\w\s%:'&+-]", " ", said.lower().replace("%", " percent"))
         text = " ".join(text.split())
         while (shorter := POLITE.sub("", text).strip()) != text:
             text = shorter
+        return text
+
+    def might_answer(self, said: str) -> bool:
+        """Whether a rule here fits, without doing anything."""
+        text = self._tidy(said)
+        return bool(phrases.lesson(said)) or any(pattern.fullmatch(text) for pattern, _ in self.RULES)
+
+    def answer(self, said: str) -> str | None:
+        if lesson := phrases.lesson(said):
+            return self._teach(*lesson)
+        text = self._tidy(said)
         if hub.planner and text in hub.planner.routines:
             return None         # the user's own routines come before anything built in
         for pattern, handler in self.RULES:
@@ -102,9 +113,23 @@ class Instant:
         result = self.tools["switch_to_app"].call({"name": name})
         return None if result.startswith("FAILED") else _yes(f"Switching to {name}")
 
-    def _teach(self, keyword: str, opens: str):
-        result = self.tools["add_keyword"].call({"keyword": keyword, "opens": opens})
-        return None if result.startswith("FAILED") else f"Understood, sir. {keyword.capitalize()} it is."
+    def _teach(self, phrase: str, what: str, add: bool):
+        """"Make the words movie time open the apps Netflix and Spotify"."""
+        opens = several(what, self.apps)
+        if not opens or self.tools["save_phrase"].call({"phrase": phrase, "open": "; ".join(opens), "add": add}).startswith("FAILED"):
+            return None         # perhaps there is more to it, such as "in the morning"
+        return f"Understood, sir. Say {phrase}, Jarvis, and I'll {'also ' if add else ''}open {join([spoken(name) for name in opens])}."
+
+    def _forget_phrase(self, phrase: str):
+        return None if self.tools["remove_phrase"].call({"phrase": phrase}).startswith("FAILED") else f"Forgotten, sir. {phrase.capitalize()} does nothing now."
+
+    def _phrases(self):
+        mine = [f"{e['say']} opens {join([spoken(name) for name in e['open']])}" for e in phrases.load() if e["open"]]
+        return f"{'. '.join(m[:1].upper() + m[1:] for m in mine)}." if mine else "You haven't taught me any yet, sir. Try: make the words game time open the apps, and then their names."
+
+    def _talk(self):
+        hub.hands_free = True
+        return "I'm all ears, sir. Say that's all when we're done."
 
     # ---- the day ----
     def _dashboard(self, action: str):
@@ -170,7 +195,8 @@ class Instant:
         (r"(?:take|grab) (?:a |me a )?screen ?shot", lambda self: self._do("Screenshot saved to your Pictures, sir.", "take_screenshot")),
         (r"lock (?:the |my )?(?:pc|computer|laptop|screen)", lambda self: self._do("Locked.", "lock_pc")),
         (r"(?:show|go to)(?: me)? (?:the |my )?desktop|minimi[sz]e everything", _shortcut("show_desktop", "There you are.")),
-        (r"(?:when|if|whenever) i say (?:open )?(.+?) (?:you )?(?:should )?(?:open|launch|start)(?: up)? (?:the )?(.+)", _teach),
+        (r"(?:forget|remove|delete|get rid of) (?:the |my )?(?:words?|phrase|code ?word) (.+)", _forget_phrase),
+        (r"what(?:'s| is| are) my (?:phrases?|words|code ?words)|what (?:phrases|words) (?:do i have|do you know|have i taught you)", _phrases),
         (r"(open|show|show me|bring up|pull up|launch|start|close|hide|exit|quit|shut) (?:up |down )?(?:the |my |your )?"
          r"(?:command cent(?:re|er)|dash ?board|control (?:room|cent(?:re|er))|hud)", _dashboard),
         (r"good morning|(?:give me )?(?:my |the |a )?(?:daily |morning )?briefing|brief me|what(?:'s| is| does) my day look(?:ing)? like",
@@ -184,5 +210,8 @@ class Instant:
         (r"play (.+?) (?:on|in) youtube", lambda self, q: self._do(_yes(f"Playing {q}"), "play_on_youtube", query=q)),
         (r"(?:open|launch|start|load|bring up|pull up) (.+)", _open),
         (r"(?:switch|swap|go back) to (.+)|bring (.+?) (?:to the front|forward|up)", _switch),
+        (r"(?:let's|can we|i want to|i wanna) (?:talk|chat|have a (?:chat|conversation|talk))|(?:start |turn on )?conversation mode(?: on)?|keep listening|stay with me", _talk),
+        (r"scroll (up|down)(?: a bit| a little)?|scroll (?:to|back to) the (top|bottom)",
+         lambda self, way, end: self._do("There you go.", "scroll", direction=way or end)),
         (r"(?:close|quit|exit) (.+)", _close),
     ]]

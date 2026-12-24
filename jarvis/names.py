@@ -56,8 +56,8 @@ def _look_up(name: str, keywords: dict[str, str]) -> str | None:
     return next((target for keyword, target in keywords.items() if _key(keyword) == _key(name)), None)
 
 
-def resolve(name: str, apps, use_mine: bool = True) -> tuple[str, str, str] | None:
-    """What a spoken name opens: (its proper name, "app" or "site", app name or address)."""
+def resolve(name: str, apps, use_mine: bool = True, guess: bool = True) -> tuple[str, str, str] | None:
+    """What a spoken name opens: (its proper name, "app" or "site", app name or address). guess: allow for near misses."""
     if not _key(name):
         return None
     if use_mine and (target := _look_up(name, mine())):
@@ -73,8 +73,59 @@ def resolve(name: str, apps, use_mine: bool = True) -> tuple[str, str, str] | No
             return app, "app", app
         if address := _look_up(wanted, SITES):
             return wanted, "site", address
-    app, _ = apps.find(name)
+    app = apps.find(name)[0] if guess else None
     return (app, "app", app) if app else None
+
+
+def lasting(name: str, apps, guess: bool = True) -> str | None:
+    """A name that will go on opening the same thing, to keep in a phrase."""
+    name = " ".join(name.split())
+    found = resolve(name, apps, guess=guess)
+    if not found:
+        return None
+    if found[1] == "app" and not _look_up(name, mine()):
+        return found[2]
+    return found[2] if "." in name and "/" in found[2] and not _look_up(name, {**BUILT_IN, **SITES, **mine()}) else name.lower()
+
+
+EXTRA = re.compile(r"^(?:(?:also|then|and|the|my|open|launch|start|up|apps?|applications?|websites?|sites?|programs?|called)\b[\s:]*)+"
+                   r"|(?:\s+(?:apps?|applications?|websites?|sites?|programs?|too|as well|please|for me|sir|jarvis|thanks|thank you))+$", re.I)
+
+
+def several(text: str, apps) -> list[str] | None:
+    """The apps and websites in "Brave, Discord and Spotify", or in "Brave Discord Spotify", because speech recognition often
+    leaves out the commas. None if any part of it isn't one."""
+    def tidy(part: str) -> str:
+        return EXTRA.sub("", part.strip(" .!?:;")).strip()
+
+    def split_up(words: list[str]) -> list[str] | None:
+        if not words:
+            return []
+        for size in range(min(len(words), 5), 0, -1):
+            if (first := lasting(" ".join(words[:size]), apps, guess=False)) and (rest := split_up(words[size:])) is not None:
+                return [first, *rest]
+        return None
+
+    found = []
+    for part in re.split(r"[,;]|\bplus\b", text):
+        if not (part := tidy(part)):
+            continue
+        whole = lasting(part, apps, guess=False)        # such as "Command and Conquer"
+        for name in [part] if whole else map(tidy, re.split(r"\s+(?:and|&)\s+", part)):
+            if name:
+                these = [whole] if whole else split_up(name.split()) or [lasting(name, apps)]
+                if None in these:
+                    return None
+                found += these
+    return list(dict.fromkeys(found)) or None
+
+
+def spoken(name: str) -> str:
+    """How to write a name kept in a phrase."""
+    known = {"whatsapp": "WhatsApp", "youtube": "YouTube", "tiktok": "TikTok", "chatgpt": "ChatGPT", "yt": "YouTube", "gmail": "Gmail"}
+    if "/" in name:
+        return re.sub(r"^https?://(www\.)?|/.*$", "", name)
+    return known.get(name) or (name.title() if name.islower() and "." not in name else name)
 
 
 def make_file():
@@ -85,7 +136,8 @@ def make_file():
 def build_keyword_tools(apps) -> list:
     @tool
     def add_keyword(keyword: str, opens: str) -> str:
-        """Teach a keyword, so that "open <keyword>" opens an app or website. Only when the user asks.
+        """Teach a nickname for one app or website, so that "open <nickname>" works. Only when the user asks. If they want
+        words that open things by themselves, or open several, use save_phrase.
 
         Args:
             keyword: The short name the user wants to say.

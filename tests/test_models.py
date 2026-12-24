@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 import keyring
 from jarvis import config, desktop, guard, hub, planner, providers, startup, update
 planner.FILE, startup.FILE, desktop.MEMORY = (Path(tempfile.mkdtemp(), n) for n in ("planner.json", "menu.json", "memory.json"))
+from jarvis import phrases; phrases.FILE = planner.FILE.with_name("phrases.json")
 kept = {}
 keyring.get_password = lambda *place: kept.get(place)
 keyring.set_password = lambda service, name, value: kept.__setitem__((service, name), value)
@@ -48,7 +49,7 @@ def ask(brain, text):
     out = []; brain.reply(text, out.append, threading.Event()); return " ".join("".join(out).split())
 brain = Brain(print, "good", "Groq", "big-brain"); brain.check()
 assert ask(brain, "hello") == "Hello, sir."
-assert asked[-1]["messages"][0]["role"] == "system" and "big-brain, from Groq" in asked[-1]["messages"][0]["content"] and len(asked[-1]["tools"]) > 35
+assert asked[-1]["messages"][0]["role"] == "system" and "big-brain, from Groq" in asked[-1]["messages"][0]["content"] and 12 < len(asked[-1]["tools"]) < 20
 assert ask(brain, "add milk to my shopping list").endswith("All done, sir.") and hub.planner.lists == {"shopping": ["Milk"]}
 m = asked[-1]["messages"]; assert [x["role"] for x in m] == ["system", "user", "assistant", "user", "assistant", "tool", "tool"], m
 assert [c["id"] for c in m[4]["tool_calls"]] == ["a1", "b2"] == [x["tool_call_id"] for x in m[5:]] and "FAILED" in m[6]["content"]
@@ -89,6 +90,25 @@ b.use("Groq", "big-brain", "good"); assert not b.turns and b.models == ["big-bra
 startup.save("brain", {"service": "Nonsense"}); assert providers.chosen() == (providers.GEMINI, providers.AUTOMATIC)
 print("PASS a model can be chosen, is tried first, and is remembered")
 
+from types import SimpleNamespace as N
+from google import genai
+class Searcher:         # the first model is busy twice, then answers without searching, then properly; the second never gets through
+    tries = 0
+    def generate_content(self, model, contents, config):
+        busy = genai.errors.ServerError(503, {"error": {"message": "busy"}})
+        if model.endswith("two"): raise busy
+        self.tries += 1
+        if self.tries < 3: raise busy
+        return N(candidates=[N(content=N(parts=[N(text="Verstappen won.", thought=None)]), grounding_metadata=N(web_search_queries=["f1"] if self.tries > 3 else None))])
+config.SEARCH_MODELS, config.SEARCH_FOR = ["one", "two"], 6
+g = providers.Gemini("x"); g.client = N(models=Searcher()); assert g.search("Who won?") == "Verstappen won." and g.client.models.tries == 4
+config.SEARCH_MODELS, config.SEARCH_FOR = ["two"], 1.5
+began = time.time(); assert g.search("Who won?") is None and time.time() - began < 3
+jarvis.brain.get_news, jarvis.brain.look_up = N(call=lambda a: "Headline: " + a["topic"]), N(call=lambda a: "FAILED: nothing")
+assert "Headline: Who won?" in b._ask_web("Who won?") and "wasn't available" in b._ask_web("Who won?")       # Groq was picked, so Google isn't asked
+jarvis.brain.get_news = N(call=lambda a: 1 / 0); assert b._ask_web("Who won?").startswith("FAILED")
+print("PASS web search keeps trying, and falls back")
+
 T, P = brain.tools, hub.planner
 P = b.tools and hub.planner; T = b.tools
 assert "Saved" in T["save_routine"].call({"name": "Movie Time", "steps": "open netflix; set the volume to 60"}) and "FAILED" in T["save_routine"].call({"name": "", "steps": "x"})
@@ -118,5 +138,9 @@ for battery, disk, heat in ((Battery(50, False), 50, 70), (Battery(19, False), 5
 assert [w for s in said for w in ("battery", "disk", "graphics") if w in s] == ["battery", "disk", "graphics", "battery"], said
 print("PASS alerts, once each")
 assert update.number("v2.10.0") > update.number("2.9.9") and update.number("2.0.0") == update.number("v2.0.0")
-from jarvis.speech import Voice
+from jarvis.speech import split_sentences, without_repeats
+assert split_sentences("The capital of Australia is Canberra, sir", first=True)[0] == [] and split_sentences("The capital of Australia is Canberra, si", first=True)[0] == []
+assert split_sentences("Milk and eggs are on your shopping list, and I have set a reminder", first=True)[0] == ["Milk and eggs are on your shopping list,"]
+assert without_repeats("Open Spotify. Open Spotify. Open Spo") == "Open Spotify." and without_repeats("Yes, yes, yes") == "Yes," and without_repeats("Turn it up") == "Turn it up"
+print("PASS sentences are split where a person would pause")
 print("ALL PASSED", flush=True); os._exit(0)
